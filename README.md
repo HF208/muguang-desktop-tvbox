@@ -1,7 +1,10 @@
-# MediaHub
+# 暮光桌面版 TVBox（MediaHub）
 
 Windows 10/11 桌面影音聚合中心。**Tauri 2 + Rust 内核 + WebView2 大屏 UI**，
 支持 JS / Python / drpy / JAR 四类存量 TVBox 源，内置 mpv 播放器，直播多协议，订阅自动嗅探与回滚。
+
+> 本项目是 TVBox 生态的桌面移植：把手机端 TVBox 的订阅体系与四类源执行器搬到 Windows，
+> 用原生 mpv 作为播放器、Tauri 作为外壳，适合大屏 / 客厅场景（10-foot UI + 四向焦点导航）。
 
 ## 已实现（骨架可跑通）
 
