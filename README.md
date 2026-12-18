@@ -1,4 +1,4 @@
-# 暮光桌面版 TVBox（MediaHub）
+# 暮光桌面版 TVBox
 
 Windows 10/11 桌面影音聚合中心。**Tauri 2 + Rust 内核 + WebView2 大屏 UI**，
 支持 JS / Python / drpy / JAR 四类存量 TVBox 源，内置 mpv 播放器，直播多协议，订阅自动嗅探与回滚。
@@ -142,7 +142,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Bundle -Lite
 ## 目录结构
 
 ```
-MediaHub/
+暮光桌面版 TVBox/
 ├─ src/                        前端（React 18 + TS strict + Vite）
 │  ├─ lib/types.ts             ★ 与 Rust model.rs 逐字对应的类型
 │  ├─ lib/ipc.ts               ★ 唯一 IPC 通道 + 浏览器 mock 降级
@@ -231,7 +231,7 @@ MD5 只能防下载损坏，**防不了投毒**——攻击者把配置和 md5 �
 
 ```text
 # 内网镜像
-https://mirror.corp.local/mediahub/mpv-x86_64.7z
+https://mirror.corp.local/muguang/mpv-x86_64.7z
 # 共享盘（支持 UNC）
 \\fileserver\share\mpv-x86_64.7z
 # 本地路径

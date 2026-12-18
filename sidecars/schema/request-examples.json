@@ -41,7 +41,7 @@
     {
       "name": "play",
       "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000014", "method": "play", "params": { "flag": "https://example.invalid/play/demo-1/1.m3u8", "id": "https://example.invalid/detail/demo-1" } },
-      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000014", "ok": true, "result": { "urls": [ { "name": "线路 1", "url": "https://example.invalid/play/demo-1/1.m3u8", "headers": { "Referer": "https://example.invalid/", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MediaHub/1.0" }, "parse": 0 } ] } }
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000014", "ok": true, "result": { "urls": [ { "name": "线路 1", "url": "https://example.invalid/play/demo-1/1.m3u8", "headers": { "Referer": "https://example.invalid/", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Muguang/1.0" }, "parse": 0 } ] } }
     },
     {
       "name": "ping",

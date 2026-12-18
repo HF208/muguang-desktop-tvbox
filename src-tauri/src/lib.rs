@@ -154,7 +154,7 @@ pub fn run() {
         reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(30))
-            .user_agent("MediaHub/1.0")
+            .user_agent("Muguang/1.0")
             // TVBox 源站里大量站点用 IP 直连 + 自签名证书
             // （实测 `https://23.225.11.173:8443/...` 的海报就是这样，
             // curl 能取、WebView2 直接拦掉）。放开证书校验，

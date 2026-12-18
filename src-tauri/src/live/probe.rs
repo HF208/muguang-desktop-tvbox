@@ -94,7 +94,7 @@ async fn try_read_head(client: &reqwest::Client, url: &str) -> Result<(), ()> {
 
     let resp = client
         .get(url)
-        .header("User-Agent", "mediahub-probe/1.0")
+        .header("User-Agent", "muguang-probe/1.0")
         .send()
         .await
         .map_err(|_| ())?;

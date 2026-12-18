@@ -1,8 +1,8 @@
 [package]
 name = "mediahub"
 version = "0.1.0"
-description = "MediaHub - 桌面影音聚合中心"
-authors = ["MediaHub"]
+description = "暮光桌面版 TVBox - 桌面影音聚合中心"
+authors = ["暮光"]
 edition = "2021"
 rust-version = "1.77.2"
 

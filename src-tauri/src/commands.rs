@@ -613,7 +613,7 @@ async fn fetch_bytes(
     const UA_LADDER: [&str; 3] = [
         "okhttp/3.12.0",
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "MediaHub/1.0",
+        "Muguang/1.0",
     ];
 
     let mut last_err = String::new();
@@ -2073,7 +2073,7 @@ pub async fn player_open(
         // 兜底 UA，避免部分源站直接 403
         headers.insert(
             "User-Agent".into(),
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MediaHub/1.0".into(),
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Muguang/1.0".into(),
         );
     }
 

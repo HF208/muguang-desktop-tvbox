@@ -483,7 +483,7 @@ async fn download_one(
 
     let resp = client
         .get(url)
-        .header("User-Agent", "MediaHub/1.0")
+        .header("User-Agent", "Muguang/1.0")
         .send()
         .await
         .map_err(|e| format!("连接失败：{e}"))?;
