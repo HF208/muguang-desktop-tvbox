@@ -1,0 +1,365 @@
+/* DiscoverHero.css — 首页宽幅剧照 hero（胶囊卡片式） */
+.hero3 {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* 胶囊样式：不做通栏，左右交给 .home__scroll 的内边距，
+     四角圆起来，像一个浮在页面上的独立卡片。 */
+  margin: 0;
+  width: 100%;
+  border-radius: var(--r-card);
+  border: 1px solid var(--line-soft);
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: 0 24px 60px -30px rgba(0, 0, 0, 0.9);
+  /* 比例贴近剧照原始比例（豆瓣 large 约 1620x1080 ≈ 3:2）。
+     16:9 配合 cover，裁切量很小，仍是明显的宽幅 banner 观感。 */
+  aspect-ratio: 16 / 9;
+  min-height: 21rem;
+  max-height: 30rem;
+  isolation: isolate;
+}
+
+/* ── 背景：宽幅剧照，撑满整个 hero ──
+   两层：
+   1. 底层：同图放大 + 模糊，作为氛围兜底（cover 时基本被完全遮住）
+   2. 上层：原图 `cover`，两侧撑满，只做最少裁切 */
+.hero3__bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.hero3__bg-blur {
+  position: absolute;
+  inset: -8%;
+  width: 116%;
+  height: 116%;
+  object-fit: cover;
+  filter: blur(30px) saturate(0.8) brightness(0.5);
+  transform: scale(1.03);
+}
+
+.hero3__bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* cover：两侧完全撑满，不留空白。
+     容器比例已调到 16:9（剧照约 3:2），上下只裁掉很少一条。 */
+  object-fit: cover;
+  /* 人物通常在画面中部偏上，锚点略上移保住脸 */
+  object-position: 50% 42%;
+  animation: hero3-in 520ms var(--ease);
+}
+
+@keyframes hero3-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 左侧压暗保证文字可读，右侧给片单留出层次。
+   contain 之后剧照两侧是模糊底图，这里用上下+左的渐变叠出层次。 */
+.hero3__veil {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      94deg,
+      rgba(6, 8, 12, 0.9) 0%,
+      rgba(6, 8, 12, 0.74) 26%,
+      rgba(6, 8, 12, 0.4) 50%,
+      rgba(6, 8, 12, 0.3) 70%,
+      rgba(6, 8, 12, 0.78) 100%
+    ),
+    linear-gradient(0deg, rgba(6, 8, 12, 0.8) 0%, transparent 46%);
+}
+
+/* 整图点击层：铺满 hero、完全透明。
+   z-index 夹在背景(0)与文案(1)之间，所以：
+   - 点空白处 → 命中这个按钮，进搜索页
+   - 点按钮/右侧片单 → 它们的 z-index 更高，照常工作 */
+.hero3__hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* 点击层不吃键盘焦点：hero 里已经有「查看详情」按钮负责键盘可达性，
+   再让这张整图参与 Tab 顺序会造成两次停顿。 */
+.hero3__hit:focus {
+  outline: none;
+}
+
+/* ── 主体 ── */
+.hero3__body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-5);
+  /* 通栏后内部留白自己控制，与内容区原来的 2rem 对齐 */
+  padding: var(--sp-5) var(--sp-5) var(--sp-4);
+  flex: 1;
+  min-height: 0;
+}
+
+/* ── 文案区 ── */
+.hero3__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 46%;
+}
+
+.hero3__kind {
+  align-self: flex-start;
+  padding: 0.1875rem 0.625rem;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--text-2);
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.hero3__name {
+  margin: 0;
+  font-size: 2.375rem;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: #fff;
+  /* 长片名不撑破布局 */
+  overflow-wrap: anywhere;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.8);
+}
+
+.hero3__meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  font-size: 0.9375rem;
+  color: var(--text-2);
+}
+
+.hero3__score b {
+  font-size: 1.375rem;
+  font-weight: 800;
+  color: var(--star);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero3__score--na {
+  color: var(--text-3);
+  font-size: 0.9rem;
+}
+
+.hero3__dot {
+  color: var(--text-3);
+}
+
+.hero3__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+/* ── 右侧竖排片单 ── */
+.hero3__rail {
+  flex: none;
+  width: 16.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-left: var(--sp-4);
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  align-self: stretch;
+  justify-content: center;
+}
+
+/* 标题行：左边一道强调色竖条，和下面的条目区分开 */
+.hero3__rail-title {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.62);
+  letter-spacing: 0.08em;
+  margin-bottom: 0.375rem;
+  padding-left: 0.125rem;
+}
+
+.hero3__rail-title::before {
+  content: '';
+  width: 2px;
+  height: 0.75rem;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* 条目：竖版小海报 + 片名 + 分类，整条可点 */
+.hero3__rail-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+.hero3__rail-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  transform: translateX(2px);
+}
+
+/* 缩略图：竖版 2:3 小海报，和主海报同比例 */
+.hero3__rail-thumb {
+  position: relative;
+  flex: none;
+  width: 2rem;
+  height: 3rem;
+  border-radius: 5px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-3);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.hero3__rail-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* 片名 + 年份两行 */
+.hero3__rail-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.0625rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.hero3__rail-name {
+  font-size: 0.9rem;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.hero3__rail-meta {
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.42);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 进度点 ── */
+.hero3__dots {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.3125rem;
+  padding: 0 var(--sp-5) var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.hero3__dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.28);
+  transition:
+    width var(--dur) var(--ease),
+    background var(--dur) var(--ease);
+  cursor: pointer;
+}
+
+.hero3__dot.is-on {
+  width: 1.5rem;
+  background: var(--accent);
+}
+
+.hero3__dot:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+@media (max-width: 1280px) {
+  .hero3 {
+    min-height: 16rem;
+    aspect-ratio: 16 / 6;
+  }
+  .hero3__name {
+    font-size: 1.75rem;
+  }
+  .hero3__rail {
+    width: 12rem;
+  }
+}
+
+/* ── 骨架 / 错误态 ── */
+.hero3--skeleton {
+  background: linear-gradient(160deg, var(--panel), var(--bg-soft));
+}
+
+.hero3__sk-line {
+  height: 1rem;
+  border-radius: 4px;
+  margin-bottom: var(--sp-2);
+}
+
+.hero3__sk-line--sm {
+  width: 7rem;
+  height: 1.25rem;
+}
+
+.hero3__sk-line--lg {
+  width: 22rem;
+  height: 2.25rem;
+}
+
+.hero3__sk-line--md {
+  width: 12rem;
+}
+
+.hero3--error {
+  background: linear-gradient(160deg, var(--panel), var(--bg-soft));
+  min-height: 13rem;
+}
+
+.hero3--error .hero3__name {
+  font-size: 1.5rem;
+}

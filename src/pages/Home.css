@@ -1,0 +1,263 @@
+/* Home.css — 首页：大标题区 + 横向卡片行 + 网格，顶栏浮在内容上 */
+.home {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.home__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: calc(var(--topbar-h) + var(--sp-4)) var(--sp-6) 0;
+  /* 两侧都预留滚动条槽位：只在一侧预留时，内容区左右内边距会不对称
+     （实测变成 28px / 38px，右边被滚动条吃了 10px）。
+     用 both-edges 让左右各留一条等宽间隙，视觉上真正居中。 */
+  scrollbar-width: thin;
+  scrollbar-color: var(--card-raise) transparent;
+  scrollbar-gutter: stable both-edges;
+}
+
+.home__scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.home__scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.home__scroll::-webkit-scrollbar-thumb {
+  background: var(--card-raise);
+  border-radius: var(--r-pill);
+}
+
+/* ---------- Hero ---------- */
+.home__hero {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-height: 15rem;
+  padding: var(--sp-6);
+  margin-bottom: var(--sp-6);
+  border-radius: 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 100% at 8% 0%, rgba(79, 140, 255, 0.28), transparent 58%),
+    linear-gradient(135deg, var(--panel), var(--bg) 70%);
+  border: 1px solid var(--line-soft);
+}
+
+.home__hero-text {
+  max-width: 34rem;
+}
+
+.home__hero-title {
+  font-size: 2.25rem;
+  letter-spacing: -0.01em;
+  margin-bottom: 0.4rem;
+}
+
+.home__hero-sub {
+  font-size: 0.9375rem;
+  margin-bottom: var(--sp-4);
+}
+
+.home__hero-actions {
+  display: flex;
+  gap: var(--sp-3);
+}
+
+.home__hero-actions .btn {
+  gap: 0.45rem;
+}
+
+/* ---------- 区块 ---------- */
+.home__section {
+  margin-bottom: var(--sp-6);
+}
+
+.home__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--sp-3);
+}
+
+.home__section-title {
+  font-size: 1.125rem;
+}
+
+.home__more {
+  font-size: 0.875rem;
+  color: var(--text-2);
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.home__more:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------- 横向行 ---------- */
+.home__row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(9rem, 11rem);
+  gap: var(--sp-3);
+  overflow-x: auto;
+  padding-bottom: var(--sp-2);
+}
+
+.home__tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  cursor: pointer;
+  border-radius: var(--r-card);
+  transition: transform var(--dur) var(--ease);
+}
+
+.home__tile-name {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.home__tile-kind {
+  font-size: 0.85rem;
+}
+
+.home__tile--live .home__tile-live {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-card);
+  background: linear-gradient(140deg, var(--card-raise), var(--bg));
+  border: 1px solid var(--line-soft);
+  color: var(--text-3);
+  overflow: hidden;
+}
+
+.home__tile-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 0.6rem;
+}
+
+.home__tile-initial {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+/* ---------- 网格 ---------- */
+.home__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--sp-4) var(--sp-3);
+}
+
+/* 首页不渲染「没有订阅」之类的引导条：
+   豆瓣是内置源，零订阅也有内容，首屏应该整块留给轮播。 */
+
+/* 底部一行统计：低调收尾，不与豆瓣榜单争视觉重心 */
+.home__foot-line {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: var(--sp-2) 0 var(--sp-1);
+  letter-spacing: 0.01em;
+}
+
+.home__bottom-pad {
+  /* 留够滚动余量：最后一排海报要能完整露出来，
+     否则滑到底部时最后一行总被窗口边缘切掉一半。 */
+  height: var(--sp-7);
+}
+
+/* ---------- 骨架 ---------- */
+.home__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+.home__skeleton-hero {
+  height: 15rem;
+  border-radius: 18px;
+}
+.home__skeleton-tile {
+  height: 8rem;
+}
+.home__skeleton-card {
+  aspect-ratio: 2 / 3;
+}
+
+/* ---------- 继续观看 ---------- */
+.home__resume {
+  position: relative;
+  border-radius: var(--r-card);
+  overflow: hidden;
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
+
+.home__resume-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.home__resume-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur) var(--ease);
+}
+
+.home__resume-done {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 5px;
+  background: rgba(62, 207, 142, 0.9);
+  color: var(--bg);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* ---------- 统计卡片 ---------- */
+.home__stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+.home__stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  padding: var(--sp-4) var(--sp-3);
+  border-radius: var(--r-card);
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+}
+
+.home__stat-num {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.home__stat-label {
+  font-size: 0.85rem;
+}

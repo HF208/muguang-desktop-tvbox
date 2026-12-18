@@ -1,0 +1,271 @@
+{
+  "protocol": "mediahub-sidecar",
+  "version": "1.0.0",
+  "documentation": "docs/IPC-CONTRACT.md",
+  "hosts": {
+    "py": {
+      "kind": "py",
+      "entry": "sidecars/python-host/main.py",
+      "runtime": "python>=3.10 (stdlib only)"
+    },
+    "drpy": {
+      "kind": "drpy",
+      "entry": "sidecars/drpy-host/index.mjs",
+      "runtime": "node>=18 (ESM, stdlib only, drpy-node optional)"
+    },
+    "jar": {
+      "kind": "jar",
+      "entry": "java-host/target/mediahub-host.jar",
+      "runtime": "jdk>=17 (gson + okhttp3)"
+    }
+  },
+  "transport": {
+    "framing": "ndjson",
+    "stdin": "one JSON request per line",
+    "stdout": "one JSON response per line, never anything else",
+    "encoding": "utf-8",
+    "bom": false,
+    "lineEnding": "\n",
+    "logging": "stderr only, format '[mediahub-host][LEVEL] message'",
+    "logLevels": ["DEBUG", "INFO", "WARN", "ERROR"]
+  },
+  "timeouts": {
+    "handshakeMs": 10000,
+    "defaultRequestMs": 8000,
+    "pingIntervalMs": 30000,
+    "note": "timeoutMs from __init overrides defaultRequestMs; a timed-out request is answered with code TIMEOUT and the worker is abandoned"
+  },
+  "envelope": {
+    "request": {
+      "type": "object",
+      "required": ["id", "method"],
+      "properties": {
+        "id": { "type": "string", "description": "opaque uuid echoed back verbatim" },
+        "method": { "type": "string", "enum": ["__init", "search", "detail", "play", "__ping", "__shutdown"] },
+        "params": { "type": "object" }
+      }
+    },
+    "success": {
+      "type": "object",
+      "required": ["id", "ok", "result"],
+      "properties": {
+        "id": { "type": "string" },
+        "ok": { "const": true },
+        "result": { "type": "object" }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": ["id", "ok", "error"],
+      "properties": {
+        "id": { "type": ["string", "null"], "description": "null when the request id was unparseable" },
+        "ok": { "const": false },
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "enum": ["NOT_INIT", "BAD_PARAMS", "SPIDER_THROW", "NOT_FOUND", "UNSUPPORTED", "TIMEOUT", "CANCELLED"] },
+            "message": { "type": "string" },
+            "detail": { "type": "string" }
+          }
+        }
+      }
+    },
+    "notification": {
+      "type": "object",
+      "description": "requests without id are notifications; only __shutdown is supported, others are logged to stderr and ignored",
+      "required": ["method"],
+      "properties": {
+        "method": { "const": "__shutdown" }
+      }
+    }
+  },
+  "errorCodes": {
+    "NOT_INIT": { "httpEquivalent": 500, "retryable": false, "description": "method invoked before a successful __init" },
+    "BAD_PARAMS": { "httpEquivalent": 400, "retryable": false, "description": "missing or wrongly typed params" },
+    "SPIDER_THROW": { "httpEquivalent": 500, "retryable": true, "description": "spider raised / returned unusable data" },
+    "NOT_FOUND": { "httpEquivalent": 404, "retryable": false, "description": "spider produced no data for this id/flag" },
+    "UNSUPPORTED": { "httpEquivalent": 501, "retryable": false, "description": "capability not exported by this source, or unknown method" },
+    "TIMEOUT": { "httpEquivalent": 504, "retryable": true, "description": "host-side watchdog fired for this request" },
+    "CANCELLED": { "httpEquivalent": 499, "retryable": false, "description": "request abandoned by controller" }
+  },
+  "methods": {
+    "__init": {
+      "summary": "handshake, loads the spider",
+      "notification": false,
+      "params": {
+        "type": "object",
+        "required": ["config"],
+        "properties": {
+          "config": {
+            "type": "object",
+            "required": ["key", "name", "type", "api"],
+            "properties": {
+              "key": { "type": "string" },
+              "name": { "type": "string" },
+              "type": { "type": "string", "enum": ["js", "py", "drpy", "jar", "builtin"] },
+              "api": { "type": "string", "description": "path, http(s) url, or inline script string" },
+              "ext": { "type": "string" }
+            }
+          },
+          "site": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string" },
+              "name": { "type": "string" },
+              "origin": { "type": "string" }
+            }
+          },
+          "timeoutMs": { "type": "integer", "minimum": 1 },
+          "workDir": { "type": "string" },
+          "proxy": { "type": "string" }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["kind", "version", "capabilities"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["py", "drpy", "jar"] },
+          "version": { "type": "string" },
+          "capabilities": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["search", "detail", "play"] }
+          }
+        },
+        "note": "__init always succeeds; a source that fails to load yields an empty capabilities array and a stderr error"
+      }
+    },
+    "search": {
+      "summary": "keyword search",
+      "notification": false,
+      "params": {
+        "type": "object",
+        "required": ["key"],
+        "properties": {
+          "key": { "type": "string", "description": "may be empty for quick/home search" },
+          "page": { "type": "integer", "minimum": 1, "default": 1 },
+          "quick": { "type": "boolean", "default": false }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["items", "page", "hasNext"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/definitions/Item" } },
+          "page": { "type": "integer" },
+          "hasNext": { "type": "boolean" }
+        }
+      }
+    },
+    "detail": {
+      "summary": "fetch one title's detail",
+      "notification": false,
+      "params": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {
+          "detail": { "$ref": "#/definitions/Detail" }
+        }
+      }
+    },
+    "play": {
+      "summary": "resolve one episode into playable urls",
+      "notification": false,
+      "params": {
+        "type": "object",
+        "required": ["flag"],
+        "properties": {
+          "flag": { "type": "string", "minLength": 1, "description": "the Episode.url chosen by the user" },
+          "id": { "type": "string", "description": "optional detail id, some sources need it" }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["urls"],
+        "properties": {
+          "urls": { "type": "array", "items": { "$ref": "#/definitions/PlayUrl" } }
+        }
+      }
+    },
+    "__ping": {
+      "summary": "liveness probe",
+      "notification": false,
+      "params": { "type": "object", "properties": {} },
+      "result": {
+        "type": "object",
+        "required": ["ts", "uptimeMs"],
+        "properties": {
+          "ts": { "type": "integer", "description": "epoch milliseconds" },
+          "uptimeMs": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "__shutdown": {
+      "summary": "graceful exit with code 0",
+      "notification": true,
+      "params": {},
+      "result": { "type": "null", "note": "no response is written" }
+    }
+  },
+  "definitions": {
+    "Item": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "pic": { "type": "string" },
+        "remarks": { "type": "string" },
+        "year": { "type": "string" }
+      }
+    },
+    "Episode": {
+      "type": "object",
+      "required": ["name", "url"],
+      "properties": {
+        "name": { "type": "string" },
+        "url": { "type": "string", "description": "opaque; passed back verbatim as play.flag" }
+      }
+    },
+    "Detail": {
+      "type": "object",
+      "required": ["id", "name", "episodes"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "pic": { "type": "string" },
+        "year": { "type": "string" },
+        "area": { "type": "string" },
+        "cate": { "type": "string" },
+        "remarks": { "type": "string" },
+        "content": { "type": "string" },
+        "director": { "type": "string" },
+        "actors": { "type": "string" },
+        "episodes": { "type": "array", "items": { "$ref": "#/definitions/Episode" } }
+      }
+    },
+    "PlayUrl": {
+      "type": "object",
+      "required": ["name", "url", "headers", "parse"],
+      "properties": {
+        "name": { "type": "string" },
+        "url": { "type": "string" },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "parse": { "type": "integer", "enum": [0, 1, 2] }
+      }
+    }
+  },
+  "normalization": {
+    "items": "items missing a non-empty id or name are dropped",
+    "episodes": "entries missing url are dropped; a missing/empty name falls back to '第N集'",
+    "playUrls": "entries missing url are dropped; missing name falls back to '线路N'; parse defaults to 0",
+    "search": "a spider returning a bare array is wrapped as {items, page, hasNext:false}"
+  }
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- 暮光 壳：只提供挂载点，所有 UI 由 React 渲染；首屏底色内联防止白闪 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>暮光</title>
+    <style>
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+        background: #0b0d12;
+        color: #e8ecf4;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

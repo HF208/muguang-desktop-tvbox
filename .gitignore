@@ -1,0 +1,40 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-lite/
+src-tauri/target/
+src-tauri/gen/schemas/
+__pycache__/
+*.pyc
+*.pyo
+
+# 运行时二进制与下载缓存（体积过大，不入库；由 scripts 脚本按需下载/构建）
+runtime/
+sidecars/*/node_modules/
+sidecars/**/target/
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
+*.msi
+*.nupkg
+
+# 本地调试 / 测试数据
+_空壳测试/
+*.log
+hs_err_pid*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+*.local
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# 临时产物
+*.tmp
+*.bak

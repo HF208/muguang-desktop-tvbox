@@ -1,0 +1,98 @@
+{
+  "protocol": "mediahub-sidecar",
+  "version": "1.0.0",
+  "note": "Flat list of request/response pairs. Every entry is directly usable as a stdio line; responses are what a host with the bundled demo spider returns.",
+  "examples": [
+    {
+      "name": "init/py",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000001", "method": "__init", "params": { "config": { "key": "demo_py", "name": "Demo Python", "type": "py", "api": "./spiders/demo_py.py", "ext": "" }, "site": { "key": "demo_py", "name": "Demo Python", "origin": "builtin:demo_py" }, "timeoutMs": 8000, "workDir": "C:\\Users\\x\\AppData\\Local\\MediaHub\\runtime\\demo_py", "proxy": "http://127.0.0.1:52311" } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000001", "ok": true, "result": { "kind": "py", "version": "1.0.0", "capabilities": ["search", "detail", "play"] } }
+    },
+    {
+      "name": "init/drpy",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000002", "method": "__init", "params": { "config": { "key": "demo_drpy", "name": "Demo Drpy", "type": "drpy", "api": "./spiders/demo_drpy.mjs", "ext": "" }, "site": { "key": "demo_drpy", "name": "Demo Drpy", "origin": "builtin:demo_drpy" }, "timeoutMs": 8000, "workDir": "C:\\Users\\x\\AppData\\Local\\MediaHub\\runtime\\demo_drpy", "proxy": "http://127.0.0.1:52311" } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000002", "ok": true, "result": { "kind": "drpy", "version": "1.0.0", "capabilities": ["search", "detail", "play"] } }
+    },
+    {
+      "name": "init/jar",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000003", "method": "__init", "params": { "config": { "key": "site_czzy", "name": "厂长资源", "type": "jar", "api": "./spider.jar", "ext": "http://host/?do=czzy" }, "site": { "key": "site_czzy", "name": "厂长资源", "origin": "sub:abc123" }, "timeoutMs": 8000, "workDir": "C:\\Users\\x\\AppData\\Local\\MediaHub\\runtime\\site_czzy", "proxy": "http://127.0.0.1:52311" } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000003", "ok": true, "result": { "kind": "jar", "version": "1.0.0", "capabilities": ["search", "detail", "play"] } }
+    },
+    {
+      "name": "search",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000010", "method": "search", "params": { "key": "庆余年", "page": 1, "quick": false } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000010", "ok": true, "result": { "items": [ { "id": "https://example.invalid/detail/demo-1", "name": "庆余年 第一季", "pic": "https://example.invalid/poster/demo-1.jpg", "remarks": "全 46 集", "year": "2019" }, { "id": "https://example.invalid/detail/demo-2", "name": "庆余年 第二季", "pic": "https://example.invalid/poster/demo-2.jpg", "remarks": "更新至第 36 集", "year": "2024" } ], "page": 1, "hasNext": false } }
+    },
+    {
+      "name": "search/empty-key-quick",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000011", "method": "search", "params": { "key": "", "page": 1, "quick": true } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000011", "ok": true, "result": { "items": [ { "id": "https://example.invalid/detail/demo-1", "name": "庆余年 第一季", "pic": "https://example.invalid/poster/demo-1.jpg", "remarks": "全 46 集", "year": "2019" }, { "id": "https://example.invalid/detail/demo-2", "name": "庆余年 第二季", "pic": "https://example.invalid/poster/demo-2.jpg", "remarks": "更新至第 36 集", "year": "2024" } ], "page": 1, "hasNext": false } }
+    },
+    {
+      "name": "search/page-2",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000012", "method": "search", "params": { "key": "庆余年", "page": 2, "quick": false } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000012", "ok": true, "result": { "items": [], "page": 2, "hasNext": false } }
+    },
+    {
+      "name": "detail",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000013", "method": "detail", "params": { "id": "https://example.invalid/detail/demo-1" } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000013", "ok": true, "result": { "detail": { "id": "https://example.invalid/detail/demo-1", "name": "庆余年 第一季", "pic": "https://example.invalid/poster/demo-1.jpg", "year": "2019", "area": "中国大陆", "cate": "剧情/古装", "remarks": "全 46 集", "content": "少年范闲身世成谜，自幼由范建抚养长大……", "director": "孙皓", "actors": "张若昀,李沁,陈道明", "episodes": [ { "name": "第 1 集", "url": "https://example.invalid/play/demo-1/1.m3u8" }, { "name": "第 2 集", "url": "https://example.invalid/play/demo-1/2.m3u8" } ] } } }
+    },
+    {
+      "name": "play",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000014", "method": "play", "params": { "flag": "https://example.invalid/play/demo-1/1.m3u8", "id": "https://example.invalid/detail/demo-1" } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000014", "ok": true, "result": { "urls": [ { "name": "线路 1", "url": "https://example.invalid/play/demo-1/1.m3u8", "headers": { "Referer": "https://example.invalid/", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MediaHub/1.0" }, "parse": 0 } ] } }
+    },
+    {
+      "name": "ping",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000015", "method": "__ping", "params": {} },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000015", "ok": true, "result": { "ts": 1733400000000, "uptimeMs": 1234 } }
+    },
+    {
+      "name": "error/bad-params",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000016", "method": "search", "params": { "page": 1 } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000016", "ok": false, "error": { "code": "BAD_PARAMS", "message": "params.key must be a string", "detail": "search" } }
+    },
+    {
+      "name": "error/not-init",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000017", "method": "search", "params": { "key": "庆余年", "page": 1, "quick": false } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000017", "ok": false, "error": { "code": "NOT_INIT", "message": "spider not initialised, send __init first", "detail": "search" } }
+    },
+    {
+      "name": "error/not-found",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000018", "method": "detail", "params": { "id": "https://example.invalid/detail/missing" } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000018", "ok": false, "error": { "code": "NOT_FOUND", "message": "detail returned nothing for this id", "detail": "https://example.invalid/detail/missing" } }
+    },
+    {
+      "name": "error/spider-throw",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-000000000019", "method": "search", "params": { "key": "__boom__", "page": 1, "quick": false } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-000000000019", "ok": false, "error": { "code": "SPIDER_THROW", "message": "simulated upstream failure", "detail": "Exception: simulated upstream failure" } }
+    },
+    {
+      "name": "error/unsupported",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-00000000001a", "method": "play", "params": { "flag": "https://example.invalid/play/x.m3u8" } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-00000000001a", "ok": false, "error": { "code": "UNSUPPORTED", "message": "this source does not implement play", "detail": "play" } }
+    },
+    {
+      "name": "error/timeout",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-00000000001b", "method": "search", "params": { "key": "__slow__", "page": 1, "quick": false } },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-00000000001b", "ok": false, "error": { "code": "TIMEOUT", "message": "request exceeded 8000ms", "detail": "search worker abandoned" } }
+    },
+    {
+      "name": "error/unknown-method",
+      "stdin": { "id": "1a1f0f4e-0000-4000-8000-00000000001c", "method": "frobnicate", "params": {} },
+      "stdout": { "id": "1a1f0f4e-0000-4000-8000-00000000001c", "ok": false, "error": { "code": "UNSUPPORTED", "message": "unknown method: frobnicate", "detail": "frobnicate" } }
+    },
+    {
+      "name": "error/bad-json",
+      "stdin_raw": "{not json at all",
+      "stdout": { "id": null, "ok": false, "error": { "code": "BAD_PARAMS", "message": "invalid JSON on stdin", "detail": "Expecting property name enclosed in double quotes" } }
+    },
+    {
+      "name": "shutdown",
+      "stdin": { "method": "__shutdown" },
+      "stdout": null,
+      "note": "notification, no response; the process exits with code 0"
+    }
+  ]
+}

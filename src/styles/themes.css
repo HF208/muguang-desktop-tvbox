@@ -1,0 +1,180 @@
+/* themes.css — 主题皮肤
+ *
+ * ## 设计思路
+ *
+ * 全站颜色都走 tokens.css 里的 CSS 变量（--bg / --accent / --text …），
+ * 所以做主题**不需要改任何组件样式**，只要在 <html> 上挂一个
+ * `data-theme="xxx"` 属性，把同一组变量重新赋值即可。
+ *
+ * 默认（无 data-theme）就是原本的「暗夜蓝」，保持向后兼容。
+ */
+
+/* ─────────────────────────────────────────────
+ * 1. 暗夜蓝（默认，即 tokens.css 原值）
+ *    沉静的深蓝黑 + 蓝紫强调色，适合长时间观影
+ * ───────────────────────────────────────────── */
+:root[data-theme='midnight'] {
+  color-scheme: dark;
+  --bg: #0b0d12;
+  --bg-soft: #0e1118;
+  --panel: #141821;
+  --card: #1a1f2b;
+  --card-raise: #222a39;
+  --line: #232a37;
+  --line-soft: #1b2130;
+  --accent: #4f8cff;
+  --accent-soft: rgba(79, 140, 255, 0.14);
+  --accent-line: rgba(79, 140, 255, 0.42);
+  --text: #e8ecf4;
+  --text-2: #8b93a7;
+  --text-3: #5d6478;
+  --glass: rgba(11, 13, 18, 0.72);
+  --shadow-focus: 0 0 0 2px var(--accent), 0 16px 32px -14px rgba(79, 140, 255, 0.55);
+}
+
+/* ─────────────────────────────────────────────
+ * 2. 暮光橙
+ *    黄昏暖调：深棕黑底 + 琥珀橙强调，观影氛围最浓
+ * ───────────────────────────────────────────── */
+:root[data-theme='dusk'] {
+  color-scheme: dark;
+  --bg: #100d0a;
+  --bg-soft: #15110d;
+  --panel: #1b1611;
+  --card: #221c15;
+  --card-raise: #2c241b;
+  --line: #302619;
+  --line-soft: #241d15;
+  --accent: #ff9b3d;
+  --accent-soft: rgba(255, 155, 61, 0.15);
+  --accent-line: rgba(255, 155, 61, 0.45);
+  --text: #f4ece1;
+  --text-2: #a89583;
+  --text-3: #6f6255;
+  --glass: rgba(16, 13, 10, 0.74);
+  --shadow-focus: 0 0 0 2px var(--accent), 0 16px 32px -14px rgba(255, 155, 61, 0.5);
+}
+
+/* ─────────────────────────────────────────────
+ * 3. 幽影青
+ *    冷青绿 + 近黑底，像显示器绿/极客风，对比度高
+ * ───────────────────────────────────────────── */
+:root[data-theme='teal'] {
+  color-scheme: dark;
+  --bg: #06100f;
+  --bg-soft: #081514;
+  --panel: #0d1c1a;
+  --card: #122422;
+  --card-raise: #19302d;
+  --line: #1d3532;
+  --line-soft: #132824;
+  --accent: #2ee6b0;
+  --accent-soft: rgba(46, 230, 176, 0.14);
+  --accent-line: rgba(46, 230, 176, 0.42);
+  --text: #e2f5f1;
+  --text-2: #7fa8a2;
+  --text-3: #557a75;
+  --glass: rgba(6, 16, 15, 0.74);
+  --shadow-focus: 0 0 0 2px var(--accent), 0 16px 32px -14px rgba(46, 230, 176, 0.45);
+}
+
+/* ─────────────────────────────────────────────
+ * 4. 樱雾粉
+ *    柔和粉紫，偏少女/日系，浅色底会让海报更跳
+ * ───────────────────────────────────────────── */
+:root[data-theme='sakura'] {
+  color-scheme: dark;
+  --bg: #120e14;
+  --bg-soft: #17111a;
+  --panel: #1e1620;
+  --card: #261c29;
+  --card-raise: #312438;
+  --line: #36273d;
+  --line-soft: #291e2e;
+  --accent: #ff7eb6;
+  --accent-soft: rgba(255, 126, 182, 0.15);
+  --accent-line: rgba(255, 126, 182, 0.45);
+  --text: #f7eaf2;
+  --text-2: #ab8fa4;
+  --text-3: #7a6373;
+  --glass: rgba(18, 14, 20, 0.74);
+  --shadow-focus: 0 0 0 2px var(--accent), 0 16px 32px -14px rgba(255, 126, 182, 0.5);
+}
+
+/* ─────────────────────────────────────────────
+ * 5. 冰川白（浅色主题）
+ *    高亮底色，白天/强光环境更舒适。
+ *
+ * ## 浅色主题的关键是「对比度」
+ *    深色主题里 --text-3 可以很暗（#5d6478）因为背景是黑的；
+ *    浅色主题下如果还用浅灰，分节标题、说明文字会白到看不见。
+ *    这里刻意把三个文本层级都压深，保证 WCAG AA 对比度。
+ * ───────────────────────────────────────────── */
+:root[data-theme='daylight'] {
+  color-scheme: light;
+  --bg: #eef1f6;
+  --bg-soft: #e7ebf2;
+  --panel: #ffffff;
+  --card: #ffffff;
+  --card-raise: #f4f7fb;
+  --line: #d6dce6;
+  --line-soft: #e3e8f0;
+  --accent: #2e6be6;
+  --accent-soft: rgba(46, 107, 230, 0.12);
+  --accent-line: rgba(46, 107, 230, 0.35);
+  /* 三级文本全部压深：白底上的灰字很容易失效 */
+  --text: #141b29;
+  --text-2: #3d4759;
+  --text-3: #5d6675;
+  --glass: rgba(238, 241, 246, 0.85);
+  --shadow-card: 0 6px 20px -14px rgba(20, 30, 50, 0.35);
+  --shadow-focus: 0 0 0 2px var(--accent), 0 16px 32px -14px rgba(46, 107, 230, 0.35);
+}
+
+/* ─────────────────────────────────────────────
+ * 6. 极简黑
+ *    纯黑 + 纯白强调，去掉一切色相，最"影院放映厅"
+ * ───────────────────────────────────────────── */
+:root[data-theme='mono'] {
+  color-scheme: dark;
+  --bg: #000000;
+  --bg-soft: #0a0a0a;
+  --panel: #111111;
+  --card: #171717;
+  --card-raise: #212121;
+  --line: #262626;
+  --line-soft: #1a1a1a;
+  --accent: #e2e2e2;
+  /* 浅灰强调 → 按钮/选中项上的文字用深色，否则白底白字看不见 */
+  --on-accent: #0a0a0a;
+  --accent-soft: rgba(226, 226, 226, 0.14);
+  --accent-line: rgba(226, 226, 226, 0.42);
+  --text: #f5f5f5;
+  --text-2: #9a9a9a;
+  --text-3: #666666;
+  --glass: rgba(0, 0, 0, 0.8);
+  --shadow-focus: 0 0 0 2px var(--accent), 0 16px 32px -14px rgba(255, 255, 255, 0.3);
+}
+
+/* ─────────────────────────────────────────────
+ * 浅色主题的通用适配
+ *
+ * 组件里有些地方硬编码了「白色半透明」的悬浮效果
+ * （如 rgba(255,255,255,0.12)），在浅色底上几乎看不见。
+ * 这里按亮暗统一覆盖一版。
+ * ───────────────────────────────────────────── */
+:root[data-theme='daylight'] .sidenav__item:hover,
+:root[data-theme='daylight'] .vod__cat:hover,
+:root[data-theme='daylight'] .srch__site:hover {
+  background: rgba(20, 30, 50, 0.06);
+}
+
+/* 浅色下点播/搜索卡片的阴影要更实，否则白底白卡分不清层次 */
+:root[data-theme='daylight'] .card {
+  border: 1px solid var(--line);
+}
+
+/* 浅色下播放页仍然保持黑底（观影场景不该被主题影响） */
+:root[data-theme='daylight'] .player {
+  background: #000;
+}

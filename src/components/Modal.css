@@ -1,0 +1,207 @@
+/* Modal.css — 应用内模态框（替换 window.prompt / confirm）
+ *
+ * 颜色**全部**走 tokens.css 的变量，六个主题皮肤自动适配：
+ * 暗夜蓝 / 暮光橙 / 幽影青 / 樱雾粉 / 冰川白 / 极简黑。
+ * 所以这里不写任何具体色值，只写层级关系。
+ */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  /* 遮罩：用 --glass 让各主题自己决定压暗程度（浅色主题不能用纯黑） */
+  background: var(--glass);
+  backdrop-filter: blur(6px);
+}
+
+.modal__box {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: min(38rem, 86vh);
+  border-radius: var(--r-card);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 32px 80px -28px rgba(0, 0, 0, 0.95);
+  overflow: hidden;
+}
+
+.modal__box--sm {
+  max-width: 24rem;
+}
+.modal__box--md {
+  max-width: 34rem;
+}
+.modal__box--lg {
+  max-width: 46rem;
+}
+
+/* 浅色主题下投影要更实，否则白底白框分不清层次 */
+:root[data-theme='daylight'] .modal__box {
+  box-shadow: 0 24px 60px -24px rgba(20, 30, 50, 0.4);
+}
+
+/* ── 头部 ── */
+.modal__head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.modal__title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.modal__hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+}
+
+.modal__close {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 0;
+  border-radius: var(--r-btn);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.modal__close:hover {
+  background: var(--card-raise);
+  color: var(--text);
+}
+
+/* ── 主体 ── */
+.modal__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--text-2);
+  scrollbar-width: thin;
+  scrollbar-color: var(--card-raise) transparent;
+}
+
+/* 主体里的说明文字 */
+.modal__desc {
+  font-size: 0.9rem;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+
+.modal__desc code {
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+  background: var(--card-raise);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.85em;
+}
+
+.modal__desc ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.modal__desc li {
+  margin-bottom: 0.15rem;
+}
+
+/* 表单字段 */
+.modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.modal__label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+
+.modal__input {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0 0.875rem;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  outline: none;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.modal__input::placeholder {
+  color: var(--text-3);
+}
+
+.modal__input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.modal__input--area {
+  min-height: 4.5rem;
+  padding: 0.55rem 0.875rem;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+/* 错误提示 */
+.modal__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--r-btn);
+  background: rgba(255, 92, 108, 0.12);
+  border: 1px solid rgba(255, 92, 108, 0.35);
+  color: var(--danger);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+/* ── 底部按钮 ── */
+.modal__foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+  border-top: 1px solid var(--line-soft);
+}
+
+.modal__foot .btn {
+  min-height: 2.25rem;
+  font-size: 0.9375rem;
+}
+
+/* 底部左侧的次要操作（如「删除」） */
+.modal__foot-spacer {
+  flex: 1;
+}

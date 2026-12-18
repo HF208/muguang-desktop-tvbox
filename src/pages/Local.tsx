@@ -1,0 +1,185 @@
+// Local.tsx — 本地视频：导入文件/目录，列表展示，点击播放
+//
+// ## 支持的格式
+//
+// 两条播放通道能力不同：
+// - **内置 <video>**：mp4 / webm / mov / m4v 等 WebView2 原生支持的容器
+// - **mpv**：几乎全部（rmvb / avi / flv / wmv / ts / iso / mkv 里的 H.265…）
+//
+// 列表里会标出每个文件「推荐用哪个内核」，播放时自动选择。
+// 用户在设置里强制指定内核时以设置为准。
+import { useState } from 'react'
+import { Focusable } from '../components/Focusable'
+import { TopBar } from '../components/TopBar'
+import type { PushToast } from '../components/Toast'
+import { pickLocalDir, pickLocalFiles, type LocalMedia } from '../lib/ipc'
+import { errText } from '../lib/types'
+import './Vod.css'
+
+interface LocalProps {
+  onBack: () => void
+  toast: PushToast
+  /** 开始播放：交给播放页（走 file:// 地址） */
+  onPlay: (m: LocalMedia) => void
+}
+
+/** 字节数 → 可读大小 */
+function fmtSize(n: number): string {
+  if (!n) return '—'
+  const u = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  let v = n
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${u[i]}`
+}
+
+export function LocalPage({ onBack, toast, onPlay }: LocalProps) {
+  const [items, setItems] = useState<LocalMedia[]>([])
+  const [busy, setBusy] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
+
+  const run = async (
+    fn: () => Promise<LocalMedia[]>,
+    emptyHint: string,
+  ) => {
+    setBusy(true)
+    try {
+      const list = await fn()
+      if (list.length === 0) {
+        toast(emptyHint, 'info')
+        return
+      }
+      // 追加而不是替换：用户常分几次导入
+      setItems((prev) => {
+        const seen = new Set(prev.map((x) => x.path))
+        const add = list.filter((x) => !seen.has(x.path))
+        return [...prev, ...add]
+      })
+      toast(`已导入 ${list.length} 个文件`, 'ok')
+    } catch (e) {
+      toast(errText(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="vod">
+      <TopBar title="本地视频" showBack onBack={onBack} scrolled={scrolled} />
+
+      <div
+        className="vod__scroll"
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)}
+      >
+        <div className="vod__source-bar">
+          <span className="vod__source-label">本地</span>
+          <span className="vod__source-name u-ellipsis">
+            {items.length > 0 ? `${items.length} 个文件` : '还没有导入'}
+          </span>
+          <Focusable
+            id="local-pick-files"
+            group="local"
+            className="vod__source-btn"
+            disabled={busy}
+            onActivate={() =>
+              void run(pickLocalFiles, '没有选中可播放的媒体文件')
+            }
+            ariaLabel="选择文件"
+          >
+            选择文件
+          </Focusable>
+          <Focusable
+            id="local-pick-dir"
+            group="local"
+            className="vod__source-btn"
+            disabled={busy}
+            onActivate={() => void run(pickLocalDir, '这个目录里没有媒体文件')}
+            ariaLabel="选择文件夹"
+          >
+            选择文件夹
+          </Focusable>
+          {items.length > 0 ? (
+            <Focusable
+              id="local-clear"
+              group="local"
+              className="vod__source-btn"
+              onActivate={() => setItems([])}
+              ariaLabel="清空列表"
+            >
+              清空列表
+            </Focusable>
+          ) : null}
+        </div>
+
+        {items.length === 0 ? (
+          <div className="state-block">
+            <div className="state-block__title">导入本地视频</div>
+            <div className="state-block__desc">
+              支持 <b>mp4 / mkv / avi / rmvb / rm / flv / wmv / mov / ts / m2ts /
+              mpg / 3gp / iso</b> 等几乎所有常见格式，以及 mp3 / flac / aac 等音频。
+              <br />
+              也可以直接拖拽文件到窗口。
+            </div>
+            <div className="vod__empty-actions">
+              <Focusable
+                id="local-empty-files"
+                group="empty"
+                className="btn btn--primary"
+                disabled={busy}
+                onActivate={() =>
+                  void run(pickLocalFiles, '没有选中可播放的媒体文件')
+                }
+              >
+                选择文件
+              </Focusable>
+              <Focusable
+                id="local-empty-dir"
+                group="empty"
+                className="btn btn--ghost"
+                disabled={busy}
+                onActivate={() => void run(pickLocalDir, '这个目录里没有媒体文件')}
+              >
+                选择文件夹
+              </Focusable>
+            </div>
+          </div>
+        ) : (
+          <div className="local-list">
+            {items.map((m, idx) => (
+              <Focusable
+                key={m.path}
+                id={`local-item-${idx}`}
+                group="local-list"
+                className="local-item"
+                onActivate={() => onPlay(m)}
+                ariaLabel={m.name}
+                title={m.path}
+              >
+                <span className="local-item__icon">{m.ext.toUpperCase()}</span>
+                <span className="local-item__name u-ellipsis">{m.name}</span>
+                <span className="local-item__size u-dim">{fmtSize(m.size)}</span>
+                <span
+                  className={[
+                    'local-item__tag',
+                    m.nativePlayable ? 'is-native' : 'is-mpv',
+                  ].join(' ')}
+                >
+                  {m.nativePlayable ? '内置' : 'mpv'}
+                </span>
+              </Focusable>
+            ))}
+          </div>
+        )}
+
+        <div className="vod__bottom-pad" />
+      </div>
+    </div>
+  )
+}
+
+// 播放地址不再在这里拼：
+// 内置 <video> 与 mpv 需要的协议不同（asset: vs file:），
+// 由 App.tsx 按当前内核调 localUrlForEngine() 生成。

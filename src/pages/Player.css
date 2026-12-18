@@ -1,0 +1,797 @@
+/* Player.css — 播放页：全屏黑底 + 画面占位区 + 叠加控制层 */
+.player {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+  user-select: none;
+}
+
+/*
+ * 光标随控制条一起自动隐藏（普通窗口与全屏一致）。
+ *
+ * 控制条 3s 无操作就淡出，光标若还杵在画面上既突兀又挡字幕。
+ * 内置内核（<video>，属于 WebView）用 CSS 隐藏；
+ * mpv 是原生子窗口、CSS 管不到，由 `--cursor-autohide=3000`
+ * 在 mpv 侧完成（见 player/mpv.rs）。
+ * 两者阈值一致，所以视觉上是「一起消失」。
+ */
+.player--no-cursor,
+.player--no-cursor * {
+  cursor: none !important;
+}
+
+/*
+ * 画面占位区。原生 mpv 窗口会精确覆盖此矩形（由 player_set_rect 同步）。
+ * 严禁在此元素内放置任何内容或背景图。
+ *
+ * ## 关键约束：上下必须留出安全区
+ *
+ * mpv 是原生子窗口，层级永远高于 WebView2。HTML 的 z-index 对它无效，
+ * 所以「控制条浮在画面上」这件事做不到 —— 一旦 mpv 铺满整页，
+ * 上方的返回按钮和下方进度条就会被彻底盖住，用户连退出播放页都做不到。
+ *
+ * 因此 `.player__stage` 用上下 padding 把 mpv 限制在中间区域，
+ * 上下两条留给 WebView 绘制控制条。
+ */
+/*
+ * 画面占位区。原生 mpv 窗口会精确覆盖此矩形（由 player_set_rect 同步）。
+ * 严禁在此元素内放置任何内容或背景图。
+ *
+ * ## 关键约束：上下必须留出安全区
+ *
+ * mpv 是原生子窗口，层级永远高于 WebView2。HTML 的 z-index 对它无效，
+ * 所以「控制条浮在画面上」这件事做不到 —— 一旦 mpv 铺满整页，
+ * 上方的返回按钮和下方进度条就会被彻底盖住，用户连退出播放页都做不到。
+ *
+ * 因此 `.player__slot` 用上下 inset 把 mpv 限制在中间区域，
+ * 上下两条留给 WebView 绘制控制条。
+ *
+ * 数值按**实测**确定（不是猜的）：
+ * - 顶部控制条 `.player__top` 实测高 63px ≈ 3.94rem
+ * - 底部控制条 `.player__bottom` 实测高 87px ≈ 5.44rem
+ * 各多留 0.5rem 防止字号变化导致压线。
+ */
+.player__slot {
+  position: absolute;
+  /* ## 底部预留 = 控制条实际高度（精确算出来的）
+   *
+   * 底部控制条从下往上的实测高度：
+   *   padding-bottom 1rem
+   *   + 按钮行 3rem（播放/音量/全屏那些 2.5~3rem 的图标按钮）
+   *   + 行间距 0.35rem
+   *   + 进度行 1.275rem（时间字号 0.85rem × 行高 1.5）
+   *   + padding-top 0.75rem
+   *   = 6.375rem
+   *
+   * 之前只留 5.5rem，差的 0.875rem 正好是进度行上沿 ——
+   * mpv 是原生子窗口、永远盖在 WebView 之上，超出预留带的部分
+   * 就被它遮住，用户看到的就是「时长上面被切掉一点」。
+   *
+   * 留 6.5rem（比 6.375 多 2px 余量），控制条完整可见。 */
+  inset: 5rem 0 6.5rem;
+  background: #000;
+}
+
+/* 全屏：横向铺满，但**上下都要留安全区**。
+   
+   为什么上下都不能铺满：mpv 是原生子窗口，永远在 WebView 之上。
+   - 上方铺满 → 返回按钮被盖住，退不出播放页
+   - 下方铺满 → 进度条/音量/退出全屏被盖住，拖不动进度、退不出全屏
+   
+   而且鼠标落在 mpv 区域时，WebView 收不到 mousemove，
+   控制条一旦自动隐藏就永久唤不回来，用户只能强杀进程。
+   
+   所以全屏也只是"比窗口模式更大"，不是真正的像素级全屏 ——
+   这是 mpv 嵌入方案的必要妥协。 */
+/* 全屏时上下安全区压到最小：控制条在全屏下是「悬停浮层」，
+   平时收起，所以不需要为它保留完整高度，只留够鼠标移上去时
+   能点到的那一条。这样画面能铺满 95% 以上的屏幕。 */
+.player__slot--full {
+  /* 全屏时底部控制条的 padding 更小（sp-2 = 0.5rem 上下），
+     实际高度 ≈ 0.5 + 3 + 0.15 + 1.275 + 0.5 = 5.425rem，
+     留 5.75rem 保证完整可见，同时比窗口模式更省空间。 */
+  inset: 3rem 0 5.75rem;
+}
+
+/*
+ * ## 控制条隐藏时：画面区扩大（沉浸态）
+ *
+ * 用户要的是「鼠标不动 → 画面铺满；鼠标一动 → 控制条回来」。
+ *
+ * 之前踩过的坑：把 inset 归零后 mpv 铺满整窗，鼠标一动控制条要回来时，
+ * mpv 却**不会跟着缩回**——因为原生子窗口的重排依赖 rect 上报，
+ * 而归零后的 rect 变化被我们自己的去重逻辑吞掉了。
+ *
+ * 现在的做法：隐藏态把预留压到很小（不是 0），留下 1rem 缓冲。
+ *   · 画面明显变大（底部从 6.5rem 收到 1rem，多出 5.5rem）
+ *   · 但每次切换 rect 都会变（6.5 ↔ 1），必然触发 mpv 重排
+ *   · 控制条回来时画面自动缩回，时长重新完整可见
+ */
+.player--immersive .player__slot {
+  inset: 0.75rem 0 1rem;
+}
+
+.player--immersive .player__slot--full {
+  inset: 0.5rem 0 0.75rem;
+}
+
+/* 全屏时顶部条浮在 mpv 上方会挡住画面顶部（原生窗口无法被 HTML 覆盖），
+   所以把它的背景做得更透、更矮，减少遮挡感。
+   它本身仍需要可点（返回按钮），因此位置不变。 */
+.player--full .player__top {
+  padding: 0.25rem var(--sp-5);
+}
+
+/* 全屏下底部控制条紧凑一些，但**不能贴死屏幕下沿**。
+ *
+ * 之前 bottom padding 只有 0.5rem，进度条和时间的下缘正好压在
+ * 屏幕边缘 —— 全屏时看起来是「时间数字被切掉一截」。
+ * 给 1rem 的底部余量，两行内容都完整。 */
+.player--full .player__bottom {
+  padding: var(--sp-2) var(--sp-5) var(--sp-2);
+  gap: 0.15rem;
+}
+
+/* ---------- 叠加控制层 ---------- */
+.player__chrome {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  /* 上下双向渐变遮罩，保证白色文字在任何画面上都可读 */
+  background:
+    linear-gradient(to bottom, rgba(4, 6, 10, 0.78) 0%, rgba(4, 6, 10, 0) 22%),
+    linear-gradient(to top, rgba(4, 6, 10, 0.86) 0%, rgba(4, 6, 10, 0) 26%);
+  opacity: 1;
+  transition: opacity 240ms var(--ease);
+  /* ## 关键：容器本身必须「鼠标穿透」
+   *
+   * chrome 是 inset:0 铺满整页的覆盖层。如果它是 pointer-events:auto，
+   * **任何点击都会命中它**（包括画面中央），于是 onMouseDown 里的
+   * `closest('.player__chrome')` 永远为真 → 直接 return → 点画面不暂停。
+   *
+   * 改成 none 后，点击会穿过容器落到下面的画面区；
+   * 只有真正的控件（按钮、进度条）显式恢复 auto 才能被点到。
+   */
+  pointer-events: none;
+}
+
+/* 控件区域恢复可交互：上下两条 + 里面的按钮/滑块 */
+.player__top,
+.player__bottom {
+  pointer-events: auto;
+}
+
+.player__chrome--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.player__top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+}
+
+.player__title {
+  min-width: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+}
+
+.player__live-badge {
+  flex: none;
+  padding: 0.1rem 0.45rem;
+  border-radius: 5px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.player__bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+}
+
+/* ---------- 进度 ---------- */
+.player__progress {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.player__progress--live {
+  opacity: 0.9;
+}
+
+.player__time {
+  /* ## 只改「宽度」，不动布局高度
+   *
+   * 原始问题：时间文字被切掉一部分 ——
+   *   · 横向：`00:17` 被后面的进度条压住 → 宽度不够
+   *   · 竖向：行高太紧，数字上沿被切
+   *
+   * 所以这里只做两件事：给足宽度、给足行高。
+   * 一旦去改 slot 的 inset 或底部条 padding，就会把画面区挤小
+   * 或者让控制条伸进 mpv 区域（那会导致整条进度条被原生窗口盖住）。 */
+  flex: none;
+  min-width: 5rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.82);
+  text-align: center;
+  white-space: nowrap;
+  padding-inline: 0.25rem;
+}
+
+.player__live-bar {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--danger), rgba(229, 52, 63, 0.1));
+}
+
+.player__range,
+.player__volume {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+
+.player__range {
+  flex: 1;
+}
+
+.player__volume {
+  width: 6rem;
+  flex: none;
+}
+
+.player__range::-webkit-slider-thumb,
+.player__volume::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.player__range:hover,
+.player__volume:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+/* ---------- 控制按钮 ---------- */
+.player__controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.player__spacer {
+  flex: 1;
+}
+
+.player__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 开启态的角标用绝对定位，需要它做定位参照 */
+  position: relative;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--r-btn);
+  color: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.player__icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+/* ## 开启态必须看得见
+   `.is-on` 之前没有任何样式 —— 画质增强、弹幕这些开关点了之后
+   图标毫无变化，用户根本不知道有没有开成功（反馈的
+   「臻彩画质功能开启需要标记高亮」就是这个）。
+   现在用实心强调色 + 外发光，一眼可辨，且和左侧「未开启」有明显区分。 */
+.player__icon-btn.is-on {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.1) inset,
+    0 0 14px var(--accent-soft, rgba(79, 140, 255, 0.5));
+}
+
+.player__icon-btn.is-on:hover {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  filter: brightness(1.1);
+}
+
+/* 开启态再补一个小圆点：即使主题里 accent 与背景接近也能看出来 */
+.player__icon-btn.is-on::after {
+  content: '';
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 0.3rem;
+  height: 0.3rem;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.9;
+}
+
+.player__icon-btn--lg {
+  width: 3rem;
+  height: 3rem;
+  background: rgba(255, 255, 255, 0.12);
+}
+.player__icon-btn--lg:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* ── 解码内核切换按钮 ──
+ *
+ * 比普通图标按钮宽一点：图标 + 文字标签，一眼看出当前在用哪个内核
+ * （芯片=内置 <video>，胶片=mpv 原生解码）。
+ * 用 mpv 时整体高亮成强调色，播放中切走/切回都能立刻确认状态。
+ */
+.player__engine-btn {
+  width: auto;
+  gap: 0.35rem;
+  padding: 0 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.player__engine-btn--mpv {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: #fff;
+}
+
+.player__engine-tag {
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  /* 全屏时也不要被控制条的其他文字压过 */
+  line-height: 1;
+}
+
+/* ── 内置 <video> 画面区 ──
+ *
+ * 必须绝对定位铺满整个 .player：如果用普通流式布局，
+ * 它会被上下两个控制条挤到只剩一条缝（实测只有 150px 高，
+ * 而 .player 本身 866px）。
+ *
+ * 内置内核的优势正是「视频就是 DOM 元素，可以被控件自然覆盖」，
+ * 所以这里直接 inset:0 —— 控件层 z-index 更高，天然叠在上面，
+ * 不需要像 mpv 那样留安全区。
+ */
+.player__stage {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  overflow: hidden;
+}
+
+/* 历史续播时「正在解析播放地址」的占位。
+   必须在解析完成前遮住画面区 —— 否则空 src 的 <video> 会报解码失败，
+   误触发「内置放不了」的自动回退。 */
+.player__ve-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 0.95rem;
+  letter-spacing: 0.02em;
+}
+
+/* 会员片试看提示。
+
+   哔哩对未登录用户只给几十秒的试看片，但接口上报的时长仍是正片
+   长度（实测标称 29 分 26 秒，实际文件 3MB/14kbps）。不提示的话
+   用户会以为「时长不对」「播放器播一下就停」。
+
+   放在画面左下角、半透明底：不挡画面主体，又能一眼看到。
+   pointer-events:none 保证不干扰点击暂停/双击全屏。 */
+.player__preview-tip {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 3;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(6px);
+  color: #ffd479;
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.player__stage video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #000;
+}
+
+/* 铺满模式（`A` 键切换）：cover 裁切填满，对应 mpv 的 panscan。
+   裁切锚点居中对称 —— 窗口比例≠片源比例时上边缘等量裁切。
+   不要锚定 top/bottom：会把整整一条裁切推给单侧，
+   上/下字幕、台标整排被切（实测锚 bottom 时顶部字幕全没）。
+   默认模式是 contain（完整显示），16:9 片源在 16:9 窗口零黑边零裁切。 */
+.player__stage video.ve__video--fill {
+  object-fit: cover;
+  object-position: center center;
+}
+
+/* 右上角时钟：靠右对齐，弱化处理（辅助信息，不抢标题） */
+.player__clock {
+  margin-left: auto;
+  flex: none;
+  padding-left: var(--sp-3);
+  font-size: 0.95rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+}
+/* ─────────────────────────────────────────────
+
+/* ───────── 播放器功能弹层（片头片尾 / 换源 / 解析 / 弹幕） ─────────
+
+   设计取向：**贴着控制条上方的胶囊浮层**，不是全屏模态框。
+   - 视频还在播，用户要能边看边调（尤其是弹幕字号）
+   - 不铺暗色遮罩：一遮就把画面挡住了，等于暂停观看
+   - 圆角大、留白松、背景磨砂，和控制条同一套视觉语言
+   - 宽度随内容自适应，但封顶，避免长列表把屏幕占满 */
+
+.psheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* 底部让出控制条的高度（含进度条），浮层正好压在它上面 */
+  bottom: 5.75rem;
+  display: flex;
+  justify-content: center;
+  padding: 0 1.25rem;
+  z-index: 40;
+  /* 整条都接收点击：点胶囊外面等于「点空白处收起面板」。
+     若设成 none，点击会穿透到画面触发「点画面暂停」——
+     用户在面板旁边点一下就把影片暂停了，属于误伤。 */
+  pointer-events: auto;
+}
+
+.psheet__box {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  /* 胶囊：内容少时自动收窄，内容多时封顶并滚动 */
+  width: auto;
+  min-width: 15rem;
+  max-width: min(34rem, 86vw);
+  max-height: min(46vh, 21rem);
+  border-radius: 1.35rem;
+  background: rgba(17, 20, 27, 0.94);
+  backdrop-filter: blur(20px) saturate(1.25);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 16px 44px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  overflow: hidden;
+  animation: psheet-in 0.16s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes psheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.psheet__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  /* 胶囊头部：左右留白比普通面板大，贴合圆角 */
+  padding: 0.7rem 0.75rem 0.55rem 1.1rem;
+  flex: none;
+}
+
+.psheet__title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.01em;
+}
+
+.psheet__close {
+  margin-left: auto;
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-2);
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background var(--dur, 0.15s) ease,
+    color var(--dur, 0.15s) ease;
+}
+
+.psheet__close:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+}
+
+.psheet__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 1.1rem 1rem;
+}
+
+/* 胶囊内的滚动条：细、低调，不破坏圆角 */
+.psheet__body::-webkit-scrollbar {
+  width: 6px;
+}
+.psheet__body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+}
+
+.psheet__hint {
+  font-size: 0.85rem;
+  line-height: 1.65;
+  margin: 0 0 var(--sp-2);
+}
+
+.psheet__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.psheet__item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: none;
+  /* 列表项也是胶囊形：整体语言统一 */
+  border-radius: 0.7rem;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur, 0.15s) ease;
+}
+
+.psheet__item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.psheet__meta {
+  margin-left: auto;
+  flex: none;
+  font-size: 0.78rem;
+}
+
+.psheet__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.psheet__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 0.9rem;
+  color: var(--text-2);
+}
+
+.psheet__input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0.7rem;
+  border-radius: 0.7rem;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 0.9rem;
+  outline: none;
+}
+
+.psheet__input:focus {
+  border-color: var(--accent);
+}
+
+.psheet__submit {
+  margin-top: var(--sp-1);
+  border-radius: 0.8rem;
+}
+
+/* 选项（解析线路等）：胶囊卡片 */
+.psheet__opt {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 0.9rem;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur, 0.15s) ease,
+    border-color var(--dur, 0.15s) ease;
+}
+
+.psheet__opt:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.psheet__opt.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(79, 140, 255, 0.15));
+}
+
+.psheet__opt-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.psheet__opt-desc {
+  font-size: 0.76rem;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 解析接口的类型标签（网页 / 接口 / 直跳） */
+.psheet__opt-tag {
+  margin-left: 0.4rem;
+  padding: 0 0.3rem;
+  border-radius: 0.4rem;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+
+/* ───────── 弹幕显示调节 ───────── */
+.dmset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  margin-bottom: var(--sp-2);
+  border-radius: 0.95rem;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.dmset__row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.84rem;
+  color: var(--text-2);
+}
+
+.dmset__label {
+  flex: none;
+  width: 3.2rem;
+}
+
+.dmset__range {
+  flex: 1;
+  min-width: 0;
+  /* 滑杆沿用原生外观，只调整高度让它好点 */
+  height: 1rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.dmset__val {
+  flex: none;
+  width: 2.6rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+}
+
+/* 区域三选一：小段控件 */
+.dmset__seg {
+  display: flex;
+  flex: 1;
+  gap: 0.25rem;
+  padding: 0.15rem;
+  border-radius: 0.8rem;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.dmset__segbtn {
+  flex: 1;
+  padding: 0.25rem 0;
+  border: none;
+  border-radius: 0.65rem;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition:
+    background var(--dur, 0.15s) ease,
+    color var(--dur, 0.15s) ease;
+}
+
+.dmset__segbtn:hover {
+  color: var(--text);
+}
+
+.dmset__segbtn.is-on {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-weight: 600;
+}
+/* 弹幕总开关：面板顶部的一整条胶囊 */
+.dmset__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 0.9rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition:
+    background var(--dur, 0.15s) ease,
+    border-color var(--dur, 0.15s) ease;
+}
+
+.dmset__toggle.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(79, 140, 255, 0.15));
+}
+
+.dmset__toggle-ind {
+  font-size: 0.76rem;
+  opacity: 0.7;
+}

@@ -1,0 +1,18 @@
+// tsconfig.node.json — 仅用于 vite.config.ts 等 Node 侧配置文件的类型检查。
+// 注意：不启用 "types": ["node"]，因为本项目未安装 @types/node；
+// vite.config.ts 里没有用到任何 Node API，因此无需 Node 类型。
+{
+  "compilerOptions": {
+    "skipLibCheck": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noEmit": true,
+    "allowSyntheticDefaultImports": true,
+    "isolatedModules": true,
+    "moduleDetection": "force"
+  },
+  "include": ["vite.config.ts"]
+}

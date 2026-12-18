@@ -1,0 +1,78 @@
+/* tokens.css — 设计令牌：深色影院风的唯一色彩/间距/圆角/动效来源 */
+:root {
+  color-scheme: dark;
+
+  /* 底色层级 */
+  --bg: #0b0d12;
+  --bg-soft: #0e1118;
+  --panel: #141821;
+  --card: #1a1f2b;
+  --card-raise: #222a39;
+  --line: #232a37;
+  --line-soft: #1b2130;
+
+  /* 强调色（全站唯一强调色，不做彩虹） */
+  --accent: #4f8cff;
+  --accent-soft: rgba(79, 140, 255, 0.14);
+  --accent-line: rgba(79, 140, 255, 0.42);
+  /* 放在 --accent 背景上的文字色。
+   *
+   * 深色主题里强调色是亮蓝/橙/青，白字可读；
+   * 但「极简黑」主题的强调色是**纯白** —— 白底白字会完全看不见
+   * （实测订阅页的「添加并刷新」按钮变成一块白板）。
+   * 所以把"accent 上的文字色"独立成变量，各主题自己给合适的值。 */
+  --on-accent: #ffffff;
+
+  /* 文本 */
+  --text: #e8ecf4;
+  --text-2: #8b93a7;
+  --text-3: #5d6478;
+
+  /* 语义色（仅用于状态点/错误） */
+  --ok: #3ecf8e;
+  --slow: #f5c229;
+  --dead: #5b6274;
+  --danger: #ff5c6c;
+
+  /* 品牌/装饰色（各主题共用，浅色主题需微调对比度） */
+  --douban-red: #c8332b; /* 豆瓣评分角标 */
+  --star: #ffce4f; /* 评分星标 */
+  --win-close: #d63a4a; /* 窗口关闭按钮 */
+  --win-close-hover: #b92b3a;
+
+  /* 尺寸（8pt 栅格：4/8/12/16/24/32/48） */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.5rem;
+  --sp-6: 2rem;
+  --sp-7: 3rem;
+
+  --r-card: 12px;
+  --r-btn: 8px;
+  --r-pill: 999px;
+
+  /* 布局 */
+  --topbar-h: 4rem; /* 64px @1920 */
+  --nav-w: 13.5rem;
+  --nav-w-collapsed: 4.5rem; /* 折叠后只留图标 */
+  --titlebar-h: 2.375rem; /* 自绘窗口标题栏，与原生标题栏高度对齐 */
+
+  --font: "Microsoft YaHei UI", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  /* 标题/大字号专用：可与正文分离（如衬线主题下标题用宋体） */
+  --font-display: var(--font);
+  --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  /* 字号基线（1080p 约 18px）。fonts.css 的 data-size 档位会覆盖它。 */
+  --base-size: clamp(15px, 0.98vw, 29px);
+
+  /* 动效 */
+  --dur: 200ms;
+  --ease: cubic-bezier(0.22, 0.68, 0.32, 1);
+
+  /* 焦点/阴影 */
+  --shadow-card: 0 10px 26px -18px rgba(0, 0, 0, 0.9);
+  --shadow-focus: 0 0 0 2px var(--accent), 0 16px 32px -14px rgba(79, 140, 255, 0.55);
+  --glass: rgba(11, 13, 18, 0.72);
+}

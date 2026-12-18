@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-type="app">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f2f0e9">
+  <meta name="page-type" content="app">
+  <meta name="site-kind" content="tech">
+  <meta name="description" content="嗷呜接口主页">
+  <title>嗷呜接口主页</title>
+  <link rel="icon" href="./favicon.ico" sizes="any">
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem('aowu-theme') === 'dark' ? 'dark' : 'light'; } catch {}</script>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./shared.js" defer></script>
+  <script src="./home.js" defer></script>
+</head>
+<body class="home-page">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <div class="header-inner container">
+      <a class="wordmark" href="./" aria-label="嗷呜的喵喵屋首页"><span class="brand-mark" data-icon="grid"></span><span>嗷呜<span class="wordmark-dot">.</span><span class="wordmark-sub">接口</span></span></a>
+      
+      <button class="icon-button" id="themeToggle" type="button" aria-label="切换到深色模式" title="切换主题"></button>
+    </div>
+  </header>
+  <main class="container home-main" id="main">
+    <section class="home-intro" aria-labelledby="site-title">
+      <div><h1 id="site-title">嗷呜的喵喵屋<span class="title-dot">.</span></h1><p>接口、资源，都放这儿了。</p></div>
+    </section>
+
+    <div class="home-overview">
+      <aside class="daily-card" aria-labelledby="daily-title">
+        <div class="daily-heading"><h2 id="daily-title">今日碎碎念</h2><button class="icon-button refresh-button" id="refreshSaying" type="button" aria-label="换一句今日碎碎念" title="换一句"><span data-icon="refresh"></span></button></div>
+        <p class="daily-saying" id="dailySaying" aria-live="polite">又是美好的一天，当然要开心啦。</p>
+        <div class="daily-bottom"><time id="todayDate"></time><button class="gif-button" id="gifToggle" type="button" aria-label="暂停 GIF 动画" aria-pressed="false"><span class="gif-viewport"><img class="gif-sprite" src="./assets/logo-frames.png" width="900" height="100" data-frames="9" data-duration="900" alt="嗷呜的动态小伙伴" draggable="false"></span></button></div>
+      </aside>
+      <section class="interface-section" id="interfaces" aria-labelledby="api-title">
+        <div class="section-heading"><h2 id="api-title">空壳接口 <span class="count" id="apiCount"></span></h2><span class="section-help"><span data-icon="copy"></span> 点一下，复制地址</span></div>
+        <div class="api-grid" id="apiGrid"></div>
+        <div class="empty-state" id="apiEmpty" role="status" aria-live="polite"><p>正在读取接口…</p><button type="button" class="button button-small" data-retry="api" hidden>重新加载接口</button></div>
+      </section>
+    </div>
+
+    <section class="resource-section" id="resources" aria-labelledby="resource-title">
+      <div class="section-heading"><h2 id="resource-title">免费资源推荐 <span class="count" id="resourceCount"></span></h2><span class="section-help">点开看看 <span data-icon="external"></span></span></div>
+      <div class="resource-grid" id="resourceGrid"></div>
+      <div class="empty-state" id="resourceEmpty" role="status" aria-live="polite"><p>正在读取资源…</p><button type="button" class="button button-small" data-retry="resource" hidden>重新加载资源</button></div>
+    </section>
+    <noscript><p class="no-script">请启用 JavaScript，以显示接口与资源并使用复制功能。</p></noscript>
+  </main>
+  <footer class="site-footer container"><p>© <span data-year>2026</span> 嗷呜的喵喵屋</p><a href="./jm/">接口解密 <span data-icon="arrow"></span></a></footer>
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

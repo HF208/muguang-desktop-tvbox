@@ -1,0 +1,574 @@
+/* Detail.css — 详情页：封面+信息两栏、集数网格、线路弹层 */
+.detail {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.detail__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* 左右收窄到 1.5rem，内容更贴边铺满 */
+  padding: calc(var(--topbar-h) + var(--sp-4)) var(--sp-5) 0;
+}
+
+/* ---------- 头部：海报 + 信息，信息列吃满剩余宽度 ---------- */
+.detail__head {
+  display: grid;
+  /* 海报略放大到 15rem；信息列 minmax(0,1fr) 把右侧空间全部用掉，
+     不再出现「左边一坨、右边大片空白」 */
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: var(--sp-6);
+  margin-bottom: var(--sp-6);
+}
+
+.detail__poster {
+  position: relative;
+}
+
+.detail__poster-skeleton {
+  width: 15rem;
+  aspect-ratio: 2 / 3;
+}
+
+.detail__info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.detail__title {
+  font-size: 2rem;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.detail__meta {
+  font-size: 0.9375rem;
+}
+
+.detail__remarks {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.detail__tag {
+  display: inline-block;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+/*
+ * 元数据短字段（年份/地区/类型/站点）做成横向胶囊流，一行铺开占满宽度。
+ * 之前是 4.5rem+1fr 的竖排窄表，右侧空间全浪费，看起来单薄。
+ */
+.detail__metachips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: var(--sp-2);
+}
+
+.detail__metachip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.3rem 0.8rem;
+  border-radius: var(--r-pill);
+  background: var(--bg-soft);
+  border: 1px solid var(--line-soft);
+  font-size: 0.85rem;
+}
+
+.detail__metachip b {
+  color: var(--text-3);
+  font-weight: 400;
+  font-size: 0.78rem;
+}
+
+.detail__metachip span {
+  color: var(--text);
+}
+
+/* 长字段（导演/演员）各占整行，值可换行 */
+.detail__metarow {
+  display: flex;
+  gap: var(--sp-3);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.detail__metarow dt {
+  flex: none;
+  width: 3rem;
+  color: var(--text-3);
+}
+
+.detail__metarow dd {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* 长字段容器：占满信息列宽度 */
+.detail__metarows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+}
+
+.detail__desc {
+  margin-top: 0.35rem;
+  /* 去掉原来的 max-width:46rem —— 简介吃满信息列，饱满度上来 */
+  font-size: 0.9rem;
+  line-height: 1.8;
+  color: var(--text-2);
+}
+
+.detail__expand {
+  margin-top: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--accent);
+}
+.detail__expand:hover {
+  text-decoration: underline;
+}
+
+.detail__line {
+  height: 1rem;
+  border-radius: 6px;
+}
+
+/* ---------- 集数 ---------- */
+.detail__eps-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: var(--sp-3);
+}
+
+/* 与「播放源」标签保持同一套字号/字重/颜色 —— 两行是并列的区块标题 */
+.detail__eps-title {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.detail__ep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  gap: 0.5rem;
+}
+
+.detail__ep {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.5rem;
+  padding: 0 0.5rem;
+  border-radius: var(--r-btn);
+  background: var(--card);
+  border: 1px solid var(--line-soft);
+  color: var(--text-2);
+  font-size: 0.9rem;
+  text-align: center;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.detail__ep:hover {
+  background: var(--card-raise);
+  color: var(--text);
+  border-color: var(--line);
+}
+
+/* ---------- 线路弹层 ---------- */
+.detail__modal {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 6, 10, 0.72);
+}
+
+@supports (backdrop-filter: blur(2px)) {
+  .detail__modal {
+    backdrop-filter: blur(6px);
+  }
+}
+
+.detail__modal-panel {
+  width: min(30rem, calc(100% - 3rem));
+  padding: var(--sp-5);
+  border-radius: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 30px 70px -30px #000;
+}
+
+.detail__modal-title {
+  font-size: 1.0625rem;
+  margin-bottom: var(--sp-4);
+}
+
+.detail__modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.detail__line-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  height: 2.75rem;
+  padding: 0 0.875rem;
+  border-radius: var(--r-btn);
+  background: var(--card);
+  border: 1px solid var(--line-soft);
+  color: var(--text-2);
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.detail__line-item:hover {
+  background: var(--card-raise);
+  color: var(--text);
+}
+
+.detail__line-flag {
+  margin-left: auto;
+  font-size: 0.85rem;
+}
+
+.detail__modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--sp-4);
+}
+
+.detail__bottom-pad {
+  height: var(--sp-6);
+}
+
+@media (max-width: 1100px) {
+  .detail__head {
+    grid-template-columns: 10rem minmax(0, 1fr);
+    gap: var(--sp-4);
+  }
+  .detail__poster-skeleton {
+    width: 10rem;
+  }
+  .detail__title {
+    font-size: 1.5rem;
+  }
+}
+
+/* ---------- 接着看 ---------- */
+.detail__resume {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  padding: 0.7rem var(--sp-3);
+  border-radius: var(--r-card);
+  /* 用主题变量而不是写死蓝色：换任何皮肤都协调 */
+  background: linear-gradient(90deg, var(--accent-soft), transparent);
+  border: 1px solid var(--accent-line);
+}
+
+.detail__resume-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.detail__resume-label {
+  font-size: 0.85rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.detail__resume-ep {
+  font-size: 0.9rem;
+  color: var(--text-2);
+}
+
+.detail__resume-btn {
+  flex: none;
+  gap: 0.35rem;
+  min-height: 2.1rem;
+  font-size: 0.9rem;
+}
+
+/* 上次观看的那一集 */
+.detail__ep--last {
+  border-color: var(--accent-line);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+/* ─────────────────────────────────────────────
+ * 豆瓣类源没有播放地址时的聚合回退区
+ *
+ * 这类站点（csp_Douban / csp_PianDan / csp_NewDouBanGuard 等）
+ * 只提供海报、简介、演员这些元数据，detail 返回的 episodes 是空的。
+ * 用户点进来本意是「想看这部片」，所以这里把聚合搜索到的
+ * 真正可播来源直接列出来。
+ * ───────────────────────────────────────────── */
+.detail__fallback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.detail__fallback-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.detail__fallback-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.detail__fallback-site {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.detail__fallback-loading {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--sp-2);
+  width: 100%;
+  margin-top: var(--sp-3);
+}
+
+.detail__fallback-skeleton {
+  height: 2.6rem;
+  border-radius: var(--r-btn);
+}
+/* ─────────────────────────────────────────────
+ * 详情页信息表：年份 / 地区 / 类型 / 导演 / 演员 / 播放源 / 选集
+ *
+ * 两列网格：左列固定宽度放标签，右列自适应放值。
+ * 用 <dl> 语义标签，屏幕阅读器也能正确朗读「标签：值」。
+ * ───────────────────────────────────────────── */
+.detail__kvlist {
+  display: grid;
+  grid-template-columns: 4.5rem 1fr;
+  gap: 0.35rem var(--sp-3);
+  margin: var(--sp-3) 0 0;
+  font-size: 0.875rem;
+}
+
+.detail__kvrow {
+  display: contents;
+}
+
+.detail__kvlabel {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.detail__kvvalue {
+  margin: 0;
+  color: var(--text-2);
+  /* 演员列表可能很长，允许换行而不是撑破布局 */
+  overflow-wrap: anywhere;
+}
+
+/* 收藏页：卡片下方带一个「取消收藏」小按钮 */
+.vod__fav-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.vod__fav-remove {
+  align-self: flex-start;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-3);
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+.vod__fav-remove:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* 详情页操作按钮行：多个按钮时自动换行，不挤成一条 */
+.detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: var(--sp-3);
+}
+/* 影片简介标题：和信息表区分层级 */
+.detail__desc-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-3);
+}
+/* ─────────────────────────────────────────────
+ * 播放线路选择（详情页选集区上方）
+ *
+ * TVBox 源常给多条第线路（师兄/大师兄/量子…），每条是完整一套集数。
+ * 先选线路再选集，避免几百集挤在一起。
+ * ───────────────────────────────────────────── */
+/* 播放源一行：与「选集」标题拉开距离（上下两个区块要能一眼分开） */
+.detail__lines {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  /* 上留 1.5rem 与简介区隔开，下留 1.25rem 再接「选集」标题 */
+  padding: var(--sp-5) 0 var(--sp-5);
+  flex-wrap: wrap;
+}
+
+/* 「播放源」标签与「选集」标题**同字号同字重**，两行才是一个层级。
+   之前是 0.9rem vs 1.125rem，看起来像标签比标题小一号，不整齐。 */
+.detail__lines-label {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.detail__lines-list {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.detail__line-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.34rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--bg-soft);
+  color: var(--text-2);
+  /* 与「播放源」标签同字号，同行内不出现大小两档 */
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.detail__line-chip:hover {
+  color: var(--text-1);
+  border-color: var(--accent-line);
+}
+
+.detail__line-chip.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.detail__line-count {
+  font-size: 0.82rem;
+  opacity: 0.7;
+}
+/* 集数为纯数字时用紧凑方块（播放器惯例），一屏能看全几十集 */
+.detail__ep {
+  min-width: 3.2rem;
+  justify-content: center;
+}
+
+/* 短名字（纯数字）不需要那么宽的左对齐内边距 */
+.detail__ep:not(:has(*)) {
+  padding-inline: 0.5rem;
+}
+/* 自动换源提示：出现在选集标题右侧，说明当前正在别的站点找这一集 */
+.detail__switch-hint {
+  font-size: 0.82rem;
+  color: var(--accent);
+  animation: switchPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes switchPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+/* ─────────────────────────────────────────────
+ * 集数下载角标
+ * 平时隐藏（不干扰选集），悬停才浮现
+ * ───────────────────────────────────────────── */
+.detail__ep-wrap {
+  position: relative;
+}
+
+.detail__ep-dl {
+  position: absolute;
+  top: -0.3rem;
+  right: -0.3rem;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.22rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease);
+  z-index: 2;
+}
+
+/* 悬停集数时浮现下载按钮 */
+.detail__ep-wrap:hover .detail__ep-dl {
+  opacity: 1;
+}
+
+.detail__ep-dl:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+/* 下载中的角标始终可见（用户需要看到进度） */
+.detail__ep-dl.is-active {
+  opacity: 1;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}

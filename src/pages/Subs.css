@@ -1,0 +1,442 @@
+/* Subs.css — 订阅页：添加区 + 订阅卡片列表（含回滚错误提示） */
+.subs {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.subs__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: calc(var(--topbar-h) + var(--sp-4)) var(--sp-6) 0;
+}
+
+.subs__section-title {
+  font-size: 1.0625rem;
+  margin-bottom: var(--sp-2);
+}
+
+.subs__hint {
+  font-size: 0.9rem;
+  line-height: 1.7;
+  margin-bottom: var(--sp-3);
+  max-width: 48rem;
+}
+.subs__hint b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.subs__add {
+  margin-bottom: var(--sp-6);
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+}
+
+.subs__add-row {
+  display: flex;
+  gap: var(--sp-3);
+}
+
+.subs__input {
+  flex: 1;
+  min-width: 0;
+}
+
+.subs__list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+/* ── 分类筛选（全部 / 点播 / 直播） ── */
+.subs__filters {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  background: var(--card);
+  border: 1px solid var(--line-soft);
+  /* 推到右边：标题在左，筛选在右 */
+  margin-left: auto;
+}
+
+.subs__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 1.9rem;
+  padding: 0 0.8rem;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.subs__filter:hover {
+  color: var(--text);
+}
+
+.subs__filter--on {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.subs__filter-n {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.subs__mini {
+  gap: 0.35rem;
+  min-height: 2.1rem;
+  padding: 0 0.75rem;
+  font-size: 0.9rem;
+}
+
+.subs__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.subs__item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--card);
+  border: 1px solid var(--line-soft);
+  transition: border-color var(--dur) var(--ease);
+}
+
+.subs__item:hover {
+  border-color: var(--line);
+}
+
+/* 停用状态：整行压暗 + 左侧一道灰条，一眼能看出它当前不参与使用 */
+.subs__item--off {
+  opacity: 0.5;
+  background: var(--bg-soft);
+  border-left: 3px solid var(--dead);
+  padding-left: calc(var(--sp-4) - 2px);
+}
+
+.subs__item--off:hover {
+  opacity: 0.78;
+  border-color: var(--line);
+}
+
+.subs__item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  /* 整行可点：用手型光标明确告诉用户这里能点 */
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+/* 当前在用的订阅：左侧强调色描边 + 略亮的底，一眼能认出来 */
+.subs__item--active {
+  border-color: var(--accent-line);
+  background: linear-gradient(90deg, var(--accent-soft) 0%, var(--card) 58%);
+}
+
+.subs__item--active .subs__item-main:hover {
+  background: rgba(79, 140, 255, 0.06);
+}
+
+.subs__item-main:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* 「使用中」标记 */
+.subs__using {
+  flex: none;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 3px;
+  background: var(--accent);
+  /* --on-accent：极简黑主题 accent 是浅灰，写死白字看不见 */
+  color: var(--on-accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* ── 类型徽章：点播 / 直播 / 点播+直播 ── */
+.subs__kind {
+  flex: none;
+  padding: 0.1rem 0.45rem;
+  border-radius: 5px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* 点播：中性灰蓝，不抢眼（大多数订阅都是这类） */
+.subs__kind--vod {
+  background: rgba(79, 140, 255, 0.14);
+  color: var(--accent);
+}
+
+/* 直播：绿色，和「在线/可用」的语义一致 */
+.subs__kind--live {
+  background: rgba(62, 207, 142, 0.16);
+  color: var(--ok);
+}
+
+/* 混合：强调色描边，区别于纯点播 */
+.subs__kind--mixed {
+  background: transparent;
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+}
+
+.subs__item-top {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.subs__fmt {
+  flex: none;
+  padding: 0.1rem 0.45rem;
+  border-radius: 5px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-2);
+}
+
+.subs__fmt--json {
+  background: rgba(79, 140, 255, 0.16);
+  color: var(--text);
+}
+.subs__fmt--html {
+  background: rgba(62, 207, 142, 0.14);
+  color: var(--ok);
+}
+.subs__fmt--md5 {
+  background: rgba(245, 194, 41, 0.14);
+  color: var(--slow);
+}
+.subs__fmt--txt {
+  background: rgba(180, 140, 255, 0.14);
+  color: var(--text-2);
+}
+
+/* 加密订阅：用「警示」色，和「文本/JSON」这类正常格式一眼区分开 */
+.subs__fmt--encrypted {
+  background: rgba(255, 138, 76, 0.16);
+  color: var(--warn, #ff8a4c);
+}
+
+/* 紧随其后的补充说明，比格式徽标更轻，不抢视觉但能被看到 */
+.subs__enc {
+  flex: none;
+  font-size: 0.78rem;
+  color: var(--warn, #ff8a4c);
+  opacity: 0.85;
+  cursor: help;
+  border-bottom: 1px dotted currentColor;
+}
+
+.subs__spec {
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+.subs__item-meta {
+  font-size: 0.85rem;
+}
+
+.subs__err {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--danger);
+  min-width: 0;
+}
+
+.subs__item-actions {
+  flex: none;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.subs__skeleton {
+  height: 4.5rem;
+  border-radius: var(--r-card);
+}
+
+.subs__bottom-pad {
+  height: var(--sp-6);
+}
+
+@media (max-width: 1100px) {
+  .subs__item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .subs__item-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* ---------- 订阅名称 ---------- */
+.subs__name {
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.subs__name-input {
+  width: 8rem;
+  flex: none;
+  min-height: 2.4rem;
+}
+
+/* JAR 缺失提示：比普通错误更醒目（它会让整个订阅失效） */
+.subs__jar-retry {
+  margin-left: auto;
+  flex: none;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: all var(--dur) var(--ease);
+}
+
+.subs__jar-retry:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+/* 「含 ARM 库」是信息而非错误：用中性色，避免用户误以为可以点重试 */
+.subs__err--info {
+  border-color: var(--line);
+  background: var(--bg-soft);
+  color: var(--text-2);
+}
+
+.subs__err--info svg {
+  color: var(--text-3);
+}
+
+/* ─────────────────────────────────────────────
+ * 直播源探测结果
+ *
+ * 每条源一行：状态点 + 名称 + 频道数/格式/耗时（或错误原因）+ 地址。
+ * 活的排前面，让用户一眼看到「哪几条能用」。
+ * ───────────────────────────────────────────── */
+
+.subs__probe-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.subs__probe-item {
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--bg-soft);
+}
+
+.subs__probe-item--ok {
+  border-color: rgba(62, 207, 142, 0.32);
+}
+
+.subs__probe-item--fail {
+  opacity: 0.72;
+}
+
+.subs__probe-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.subs__probe-dot {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+}
+
+.subs__probe-dot--ok {
+  background: var(--ok);
+}
+
+.subs__probe-dot--fail {
+  background: var(--dead);
+}
+
+.subs__probe-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.subs__probe-tag {
+  flex: none;
+  padding: 0.05rem 0.4rem;
+  border-radius: var(--r-pill);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.subs__probe-tag--ok {
+  background: rgba(62, 207, 142, 0.16);
+  color: var(--ok);
+}
+
+.subs__probe-meta {
+  flex: none;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.subs__probe-err {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--slow);
+  text-align: right;
+}
+
+.subs__probe-url {
+  margin-top: 0.2rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-3);
+}

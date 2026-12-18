@@ -1,0 +1,33 @@
+/* App.css — 应用外壳：左侧导航 + 右侧内容区的两栏布局 */
+.app {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+}
+
+/* 自绘标题栏是 fixed 的，外壳要整体下移它的高度，
+   否则内容会被标题栏盖住顶部一条（顶栏搜索框首当其冲）。
+   .app-shell 是播放页与普通页共用的外层容器。 */
+.app-shell,
+.app {
+  padding-top: var(--titlebar-h, 2.375rem);
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.app__main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}

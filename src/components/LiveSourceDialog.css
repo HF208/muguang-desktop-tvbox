@@ -1,0 +1,136 @@
+/* LiveSourceDialog.css — 直播源管理弹窗的列表部分
+ *
+ * 外框、头部、底部按钮由 Modal.css 统一提供（跟随六个主题皮肤）。
+ * 这里只写「源列表」这一块，颜色全部走 tokens 变量。
+ */
+
+.lsd__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.lsd__item {
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--bg-soft);
+  padding: 0.55rem 0.7rem 0.4rem;
+  transition: border-color var(--dur) var(--ease);
+}
+
+.lsd__item:hover {
+  border-color: var(--line);
+}
+
+.lsd__item--off {
+  opacity: 0.5;
+}
+
+.lsd__row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.lsd__dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  cursor: pointer;
+  transition: transform var(--dur) var(--ease);
+}
+
+.lsd__dot:hover {
+  transform: scale(1.25);
+}
+
+.lsd__dot--on {
+  background: var(--ok);
+}
+
+.lsd__dot--off {
+  background: var(--dead);
+}
+
+.lsd__name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lsd__count {
+  flex: none;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.lsd__spec {
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.lsd__err {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--slow);
+}
+
+.lsd__err span {
+  min-width: 0;
+}
+
+.lsd__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+
+.lsd__act {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  height: 1.75rem;
+  padding: 0 0.55rem;
+  border-radius: var(--r-btn);
+  background: var(--card);
+  color: var(--text-2);
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.lsd__act:hover {
+  background: var(--card-raise);
+  color: var(--text);
+}
+
+.lsd__act--danger:hover {
+  background: rgba(255, 92, 108, 0.16);
+  color: var(--danger);
+}
+
+.lsd__spacer {
+  flex: 1;
+}
+
+.lsd__ago {
+  font-size: 0.8rem;
+}
+
+/* 底部「添加」按钮占满剩余宽度 */
+.lsd__add {
+  flex: 1;
+}

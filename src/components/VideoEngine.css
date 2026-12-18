@@ -1,0 +1,80 @@
+/* VideoEngine.css — 内置 <video> 内核 */
+.ve__video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* 内置内核的关键优势：视频直接渲染在 WebView 里，
+     所以这里可以用 object-fit 精确控制填充方式，
+     而且控件层天然叠在它上面，不存在原生窗口的层级问题。 */
+  object-fit: contain;
+  background: #000;
+  /* 去掉浏览器可能给的默认边距 */
+  margin: 0;
+  outline: none;
+}
+
+/* 铺满模式：轻微裁切边缘填满容器（对应 mpv 的 panscan） */
+.ve__video--fill {
+  object-fit: cover;
+}
+
+.ve__err {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-btn);
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
+/* 缓冲提示：低码率 CDN 源首帧常要等十几秒，
+   给一个明确、克制的视觉反馈，避免用户误以为切集失败。
+   pointer-events:none —— 它只是提示，不该挡住画面点击暂停。 */
+.ve__buf {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-btn);
+  background: rgba(0, 0, 0, 0.66);
+  font-size: 0.9rem;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  /* 别抢画面：淡一点 */
+  opacity: 0.92;
+}
+
+/* 转圈：纯 CSS，不引第三方库 */
+.ve__buf-spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-top-color: rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  animation: ve-buf-spin 0.9s linear infinite;
+  /* 尊重「减少动效」偏好 */
+  flex: 0 0 auto;
+}
+
+@keyframes ve-buf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ve__buf-spin {
+    animation: none;
+  }
+}
+
+.ve__buf-text {
+  white-space: nowrap;
+}

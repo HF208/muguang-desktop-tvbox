@@ -1,0 +1,280 @@
+# MediaHub
+
+Windows 10/11 桌面影音聚合中心。**Tauri 2 + Rust 内核 + WebView2 大屏 UI**，
+支持 JS / Python / drpy / JAR 四类存量 TVBox 源，内置 mpv 播放器，直播多协议，订阅自动嗅探与回滚。
+
+## 已实现（骨架可跑通）
+
+| 能力 | 状态 | 代码位置 |
+|---|---|---|
+| Tauri 2 壳 + 10-foot UI + 四向焦点导航 | ✅ | `src/`、`src/hooks/useSpatialNav.ts` |
+| 四语言源执行器（NDJSON JSON-RPC） | ✅ | `src-tauri/src/runtime/`、`sidecars/`、`java-host/` |
+| 进程池：硬超时 / 熔断 / 退避重启 / 并发限流 | ✅ | `src-tauri/src/runtime/pool.rs` |
+| mpv 嵌入播放（`--wid` + SetWindowPos 矩形同步） | ✅ | `src-tauri/src/player/` |
+| **播放器按需下载**（多源+重试，包体 174→53MB） | ✅ | `src-tauri/src/assets.rs` |
+| **播放地址解析**（`parse=1`：直链/JSON/Base64/JS 四级） | ✅ | `src-tauri/src/player/resolve.rs` |
+| GPU / 硬解能力探测 | ✅ | `src-tauri/src/player/gpu.rs` |
+| 组播中继（udp/rtp → 本地 HTTP + token） | ✅ | `src-tauri/src/live/relay.rs` |
+| 直播源解析（m3u / txt，跨分组去重 + fallback 链） | ✅ | `src-tauri/src/live/playlist.rs` |
+| 频道健康探测（并发 8 路，只读 32KB） | ✅ | `src-tauri/src/live/probe.rs` |
+| **EPG**（XMLTV 解析 + 时区归一 + 正在播/接下来） | ✅ | `src-tauri/src/live/epg.rs` |
+| **播放历史与进度记忆**（断点续播 + 接着看） | ✅ | `src-tauri/src/history.rs` |
+| **多源聚合搜索**（全并发，谁有出谁） | ✅ | `src-tauri/src/aggregate.rs` |
+| 订阅解析（json / md5 / html / txt + GBK + A/B 回滚） | ✅ | `src-tauri/src/config/` |
+| **Win10 1809 LTSC / 1909 兼容**（WebView2 检测+静默安装+原生提示） | ✅ | `src-tauri/src/winsupport.rs` |
+| 系统托盘（关闭即隐藏，左键唤起） | ✅ | `src-tauri/src/lib.rs` |
+
+### 验证状态
+
+| 项 | 结果 |
+|---|---|
+| Rust 编译 | ✅ 0 错误（警告均为预留 API） |
+| Rust 单元测试 | ✅ **43/43 通过** |
+| 前端 TypeScript 严格模式 | ✅ 通过 |
+| 前端 Vite 构建 | ✅ 200KB JS / 27.8KB CSS |
+| Python 宿主全链路 | ✅ `__init → search → detail → play → __ping` 实测通过 |
+| Node 宿主全链路 | ✅ 同上，与 Python 宿主输出逐字一致 |
+| Java 宿主全链路 | ✅ 用内置 JRE 实测通过（含 TVBox 的 `$$$`/`#`/`$` 拆分） |
+| mpv 可执行 | ✅ v0.42.0 |
+| **mpv 按需安装管线** | ✅ 端到端验证通过（取包→解压→清理→运行 `--version`） |
+| 窗口显示 | ✅ 1690×908 @(115,62)，启动 13 秒后仍稳定 |
+| 界面渲染 | ✅ 截图 96KB / 1161 种颜色 |
+| 精简包启动 | ✅ 52.8MB，不含 mpv，7zr 就位可自愈 |
+| 环境自检脚本 | ✅ 实测可用 |
+
+### 单测覆盖的边界情况
+
+这些是测试真正锁住的行为，不是装饰：
+
+- `#EXTINF` 的属性值里含逗号（`group-title="央视,高清"`）不会把频道名截断
+- 同名频道跨分组时合并为一张卡 + 多条 fallback 线路（而非重复卡片）
+- txt 源里 `频道名 , url` 前后带空格时 URL 不被算错偏移
+- 返回 HTML 错误页时**不按后缀**误判为 JSON
+- GBK / UTF-8 自动识别
+- XMLTV 时区混用（`+0800` / 无时区 / `+0000`）归一为同一时刻
+- `Type:3` / `Type:4` 的屏蔽站点被跳过
+- 播放地址解析：`//host/x.m3u8` 补协议、`/live/x` 补 host、`example.com` 占位被过滤
+- Base64 混淆（`player_aaaa=`）能解开并取出 url
+- **`#EXTM3U` 源必须走 `parse_m3u` 而非 `parse_txt`**（曾因此 bug 导致 m3u 订阅解析出 0 个频道）
+- mpv 目录存在但缺 `mpv.exe` 时提示「缺少」而非「未安装」
+- 自定义下载源文件会被读取，注释与空行被忽略
+- UNC 共享路径（`\\server\share`）被识别为本地来源
+- 系统版本 1803 不满足最低要求、1809 满足
+
+### 播放历史的设计取舍
+
+**按「站点 + vod_id」记录，而不是按播放 URL。** 同一个剧的播放地址会变（换线路、换 CDN），
+但 `vod_id` 稳定；按 URL 记会导致「换条线路后进度就丢了」。
+
+**双重节流。** 前端每 10 秒最多上报一次（进度跳变 >30 秒时立即上报），
+后端再叠加「5 秒落盘间隔」。这样 mpv 每 250ms 一次推送也不会把磁盘打爆，
+崩溃时最多丢 5 秒进度。
+
+**写入原子性。** 先写 `history.json.tmp` 再 `rename`，掉电不会产生半截 JSON。
+文件损坏时**直接丢弃重建**而不是让程序启动失败——历史属于可牺牲数据。
+
+**上限 500 条，按最后观看时间淘汰。** 不做上限的话，长期使用后文件会无限增长。
+
+### 聚合搜索的设计取舍
+
+**全并发，单源独立超时（8 秒），全局兜底 15 秒。** 串行 10 个源 × 3 秒 = 30 秒，
+用户早走了；并发后总耗时约等于最慢的那一个源。
+
+**限流 5 个并发。** 每个进程外源占 40–120MB，一次全拉会打爆内存。
+
+**失败可解释。** 每个源返回自己的状态（ok/timeout/empty/error），
+UI 折叠显示「3 个源超时」而不是让用户干等。
+
+**跨源同名去重。** 归一化去掉标点与空格后比较（`庆余年 第二季` == `《庆余年》：第二季`）。
+不去重的话用户会看到 6 个一模一样的卡片，以为软件出 bug。
+
+### 已知限制
+
+1. `parse = 2` 的播放地址（需 WebView 跑站点加密 JS）**不支持**，UI 会标注「需解析」。
+   `parse = 1` 已支持（四级嗅探策略）。
+2. HTML 订阅的正则引擎是极简实现（只识别 `(group)` 与 `.*`），复杂规则请用 `list` + `fields` 选择器。
+3. 单份订阅 > 8MB 会被拒绝，防止内存打爆。
+4. 首页「发现的影片」是视觉占位数据，接入多源聚合后替换。
+5. mpv 自动下载的**成功路径**依赖外网可达；国内网络下 GitHub 直链与公共镜像都可能失败，
+   此时请用 `runtime/mpv-download-urls.txt` 指定内网源，或直接分发全量包。
+
+## 快速开始
+
+```powershell
+# 0. 环境自检（推荐先跑一次，会告诉你缺什么、怎么补）
+powershell -ExecutionPolicy Bypass -File scripts\check-env.ps1
+
+# 1. 安装前端依赖
+pnpm install
+
+# 2. 开发模式（前端可单独在浏览器预览，ipc 自动降级 mock）
+pnpm dev              # 仅前端，http://127.0.0.1:1420
+pnpm tauri:dev        # 完整应用
+
+# 3. 构建（两种分发形态，按场景选）
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Lite
+#    → dist-portable  约 53MB，不含播放器（首次播放时自动下载）
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+#    → dist-portable  约 174MB，全量离线包（含 mpv）
+
+# 4. 构建 NSIS 安装包
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Bundle -Lite
+```
+
+### 为什么有两种包体
+
+| | 精简版（`-Lite`） | 全量版 |
+|---|---|---|
+| 体积 | **52.8 MB** | 174.4 MB |
+| 播放器 | 首次播放时自动下载（约 33MB，多源+重试） | 已内置 |
+| 适用 | 联网分发、网盘分享 | 内网、离线、优盘 |
+
+差价的 121.6 MB 几乎全是 `mpv.exe`（静态链接了 ffmpeg，单文件 117 MB）。
+精简版首次点播放时会自动下载并解压到 `runtime/mpv/`，之后不再联网。
+
+> **注意**：自动化脚本里 `tauri.conf.json` 的 `beforeBuildCommand` 故意留空。
+> 因为 Tauri CLI 通过 shell 调 `pnpm`，在 pnpm 以 `.mjs` 形式安装的环境（如本机）
+> 会因 `pnpm` 不在 PATH 而失败。构建脚本自行先跑 `vite build` 再调 `tauri build`。
+
+## 目录结构
+
+```
+MediaHub/
+├─ src/                        前端（React 18 + TS strict + Vite）
+│  ├─ lib/types.ts             ★ 与 Rust model.rs 逐字对应的类型
+│  ├─ lib/ipc.ts               ★ 唯一 IPC 通道 + 浏览器 mock 降级
+│  ├─ hooks/useSpatialNav.ts   几何四向焦点导航引擎
+│  ├─ components/              Focusable / Poster / Card / TopBar / SideNav / Toast / Icons
+│  └─ pages/                   Home / Live / Vod / Detail / Player / Subs / Settings
+├─ src-tauri/                  Rust 主控
+│  └─ src/
+│     ├─ model.rs              ★ 数据模型（改这里必须同步 types.ts）
+│     ├─ runtime/              SourceRuntime trait + sidecar + 进程池
+│     ├─ live/                 中继 / 播放列表 / 探测 / EPG
+│     ├─ config/               订阅解析 + A/B 存储
+│     ├─ player/               mpv 进程 + IPC + GPU 探测
+│     └─ commands.rs           全部 Tauri 命令
+├─ sidecars/
+│  ├─ python-host/             Python 源宿主（含 TVBox 兼容层 pdfh/pdfa/req）
+│  ├─ drpy-host/               Node 宿主（drpy + js 双模式，复用同一可执行文件）
+│  └─ schema/                  协议样例
+├─ java-host/                  JAR 源宿主（反射加载 spider.jar）
+├─ runtime/                    ★ 运行时资源（mpv / jre / python / node，需自行放置）
+├─ docs/IPC-CONTRACT.md        ★ 三方共享的唯一通信契约
+└─ scripts/build.ps1           构建 + 便携目录 + 桌面快捷方式
+```
+
+## 关键设计决策（及原因）
+
+### 1. 为什么是 Tauri 2 而不是 Electron
+- **播放器**：内置播放器是唯一真正影响框架选型的项。HEVC / HLS+TS / PGS 字幕在
+  WebView2 的 `<video>` 里支持极差，必须用 mpv。mpv 作为原生子窗口嵌入，
+  Electron 的 WebView 不透明且无法让位，只能"叠一个无边框窗口"，体验差且难维护。
+- **加固**：Electron 的 `app.asar` 是明文打包，前端代码可一键提取；Tauri 把前端资源
+  编进 exe，可自定义 asset 解码器加密。
+- **体积**：8–15MB vs 90MB+。
+
+### 2. 为什么 JS 源也走 Node 而不是 rquickjs
+TVBox 生态的 JS 源普遍依赖 cheerio / crypto-js / axios，QuickJS 沙箱跑不动，
+强行跑会表现为"源能加载但全部返回空"的隐蔽故障。Node 已是 drpy 的必需依赖，
+复用同一可执行文件（靠 `--mode js` 区分加载器）不增加任何分发体积，
+且进程级隔离比同进程沙箱更强。
+
+### 3. 为什么超时后直接 kill 进程而不是优雅中断
+Java / Python 源的死锁无法从外部可靠打断。`Thread.interrupt()` 对阻塞在
+socket 读上的线程无效，`asyncio` 任务也可能卡在同步调用里。唯一可靠的恢复手段
+是杀进程重启，代价是冷启动（JVM 300–800ms），因此进程池要限制并发实例数（默认 6）。
+
+### 4. 为什么组播要自建中继
+Windows 上 `IP_ADD_MEMBERSHIP` 绑错网卡就永远收不到包，且**不报错**——这是最隐蔽的故障。
+自建中继换来四个能力：显式绑网卡、注入 Referer/Cookie、3 秒无数据熔断、
+原始组播地址不外泄（本地 HTTP + token）。HTTP 端只绑 `127.0.0.1`，因此不触发防火墙弹窗。
+
+### 5. 为什么订阅要 A/B 双版本
+一次坏配置能让整个 App 白屏，是同类产品最高频的线上事故。提交条件是
+「解析成功 **且** 至少 1 个可用源」，否则静默回滚到上一版（`snapshots/<id>/a.json` 与 `b.json` 互备）。
+
+### 6. 哈希为什么不用 MD5
+MD5 只能防下载损坏，**防不了投毒**——攻击者把配置和 md5 一起换掉就绕过。
+要防篡改必须用 Ed25519 配置签名（公钥烧进 exe）；只做增量更新则 `ETag`/`Last-Modified` 足够。
+
+## 运行时期资源
+
+| 资源 | 路径 | 必需性 |
+|---|---|---|
+| mpv | `runtime/mpv/mpv.exe` | **精简版首次播放时自动下载**；全量版已内置 |
+| 7zr | `runtime/tools/7zr.exe` | 精简版必需（解压 mpv 包用，588KB） |
+| JRE | `runtime/jre/bin/java.exe` | 仅 JAR 源需要（jlink 裁剪，42.8MB） |
+| Python | `runtime/python/python.exe` | 仅 Python 源需要 |
+| Node | `runtime/node/node.exe` | 仅 JS / drpy 源需要 |
+
+缺失的资源不会导致启动失败——对应的源在池里会返回明确的中文错误，
+播放器会提示「未安装」并给出自动/手动两条路。这是刻意的：让用户第一眼看到界面。
+
+### 自动安装 mpv 的机制
+
+精简版首次点播放时，`assets.rs` 会：
+
+1. 按下载源列表**逐源尝试**，每源重试 2 次，实时推送 `asset://progress` 进度
+2. 下载/复制到 `runtime/.mpv-download/mpv.7z`
+3. 用 `runtime/tools/7zr.exe` 解压（**不用 Rust 7z 库**——主流 crate 对 BCJ2 支持不完整，
+   而 mpv 官方包恰好用了 BCJ2）
+4. 清理 `manual.pdf` 等无关文件，校验 `mpv.exe` 存在
+
+#### 自定义下载源（重要）
+
+上游 GitHub 直链会失效，也可能被网络拦截。把可用地址写进
+`runtime/mpv-download-urls.txt`（每行一个，`#` 为注释），程序会**优先使用它**：
+
+```text
+# 内网镜像
+https://mirror.corp.local/mediahub/mpv-x86_64.7z
+# 共享盘（支持 UNC）
+\\fileserver\share\mpv-x86_64.7z
+# 本地路径
+D:\packages\mpv-x86_64.7z
+```
+
+支持三种本地来源：`file://` URI、裸盘符路径、UNC 共享路径——**内网离线部署**用它最省事。
+
+#### 独立验证管线
+
+不依赖 GUI，可直接验证「取包 → 解压 → 清理 → 校验」四步：
+
+```powershell
+# 用现有 mpv 打包并验证整条管线
+powershell -File scripts\verify-mpv-install.ps1 -MakeFromExisting
+
+# 或用你自己的包
+powershell -File scripts\verify-mpv-install.ps1 -Source D:\path\mpv-x86_64.7z
+```
+
+### jlink 裁剪 JRE
+
+```powershell
+jlink --add-modules java.base,java.logging,java.net.http,java.naming,jdk.crypto.ec,java.sql,java.desktop `
+      --strip-debug --compress=2 --no-header-files --no-man-pages `
+      --output runtime\jre
+```
+产出 42.8MB。注意 JDK 17 的 `--compress` 只接受 `0|1|2`，
+`zip-6` 是 JDK 21 之后的语法，写错会直接失败。
+
+## 系统要求
+
+- Windows 10 22H2 (19045) 及以上 / Windows 11 21H2+
+- WebView2 Runtime（Win11 内置；Win10 由安装包自动下载安装）
+- VC++ 2015–2022 x64 运行时（mpv / Python / JRE 都依赖）
+- **不支持** Win7 / Win8.1（WebView2 已停止支持）
+
+## 已知限制（骨架阶段）
+
+1. `player_hw_mode` 的切换在**下次播放时**生效，不影响当前播放中的实例。
+2. `parse != 0` 的播放地址（需嗅探 / 需 WebView 解析）目前只在 UI 标注"需解析"，尚未实现解析器。
+3. HTML 订阅的正则引擎是极简实现（只识别 `(group)` 与 `.*`），复杂规则请用 `list` + `fields` 选择器。
+4. MB 级大配置（>8MB）被拒绝，防止内存打爆。
+5. 首页"发现的影片"是视觉占位数据，接入多源聚合后替换。
+
+## 协议
+
+所有源执行器的通信契约见 [docs/IPC-CONTRACT.md](docs/IPC-CONTRACT.md)。
+修改协议必须同时改三处：`docs/IPC-CONTRACT.md`、`src-tauri/src/model.rs`、`src/lib/types.ts`。

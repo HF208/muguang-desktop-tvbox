@@ -1,0 +1,426 @@
+/* Search.css — 独立搜索结果页：左栏站点清单 + 右栏片源网格 */
+.srch {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+}
+
+/* ── 顶部搜索条 ── */
+.srch__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  /* 与自绘标题栏的高度衔接，避免压在窗口控制区下面 */
+  padding: calc(var(--titlebar-h, 2.375rem) + var(--sp-3)) var(--sp-5) var(--sp-3);
+  border-bottom: 1px solid var(--line-soft);
+  background: linear-gradient(180deg, var(--bg-soft), var(--bg));
+}
+
+.srch__back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--r-btn);
+  color: var(--text-2);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.srch__back:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.srch__box {
+  flex: 1;
+  min-width: 0;
+  max-width: 34rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.5rem;
+  padding: 0 0.875rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: rgba(20, 24, 33, 0.9);
+  color: var(--text-3);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.srch__box:focus-within {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.srch__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 0.9375rem;
+}
+.srch__input::placeholder {
+  color: var(--text-3);
+}
+
+.srch__go {
+  flex: none;
+}
+
+/* ── 主体：左右双栏 ── */
+.srch__body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* 左栏固定宽度，右栏自适应 */
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 0;
+}
+
+/* ── 左栏 ── */
+.srch__side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line-soft);
+  background: var(--bg-soft);
+}
+
+.srch__side-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.srch__side-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+.srch__side-meta {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.srch__side-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-2);
+  scrollbar-width: thin;
+  scrollbar-color: var(--card-raise) transparent;
+}
+
+/* 站点项：名称 + 命中数 */
+.srch__site {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0.4375rem 0.5rem;
+  margin-bottom: 1px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.srch__site:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+/* 选中态：左侧强调色竖条 + 背景高亮 */
+.srch__site.is-on {
+  background: var(--accent-soft);
+  color: #fff;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.srch__site-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.srch__site-num {
+  flex: none;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.srch__site.is-on .srch__site-num {
+  color: var(--accent);
+}
+
+/* 失败源折叠块 */
+.srch__failed {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-soft);
+}
+
+.srch__failed summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-3);
+  cursor: pointer;
+  border-radius: 6px;
+  list-style: none;
+}
+.srch__failed summary::-webkit-details-marker {
+  display: none;
+}
+.srch__failed summary:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.srch__failed-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0.25rem 0.5rem 0.25rem 1rem;
+  font-size: 0.85rem;
+  color: var(--text-3);
+}
+
+.srch__failed-tag {
+  margin-left: auto;
+  font-size: 0.75rem;
+  padding: 0 0.25rem;
+  border-radius: 3px;
+  background: rgba(255, 92, 108, 0.14);
+  color: var(--danger);
+}
+
+/* ── 右栏 ── */
+.srch__main {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+  scrollbar-width: thin;
+  scrollbar-color: var(--card-raise) transparent;
+}
+
+.srch__main-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.srch__main-title {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.srch__main-count {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 片源网格：flex + 百分比基准宽度，与首页海报墙同一套尺寸逻辑 */
+.srch__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.srch__card {
+  flex: 0 0 calc((100% - 6 * var(--sp-3)) / 7);
+  min-width: 7.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3125rem;
+  padding: 2px;
+  border-radius: var(--r-card);
+  transition: transform var(--dur) var(--ease);
+}
+
+/* 焦点上浮已按用户要求全软件取消（只留 hover 上浮） */
+
+.srch__poster {
+  position: relative;
+}
+
+/* 全部模式下标注来源 */
+.srch__badge {
+  position: absolute;
+  left: 0.25rem;
+  right: 0.25rem;
+  bottom: 0.25rem;
+  padding: 0.0625rem 0.25rem;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.72);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 0.75rem;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.srch__name {
+  font-size: 0.9rem;
+  color: var(--text-2);
+  text-align: center;
+  line-height: 1.35;
+}
+
+.srch__remark {
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.srch__sk {
+  flex: 0 0 calc((100% - 6 * var(--sp-3)) / 7);
+  min-width: 7.5rem;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-card);
+}
+
+.srch__empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-7) var(--sp-4);
+  text-align: center;
+  color: var(--text-2);
+}
+
+/* ── 响应式 ── */
+@media (max-width: 1280px) {
+  .srch__body {
+    grid-template-columns: 13rem minmax(0, 1fr);
+  }
+  .srch__card,
+  .srch__sk {
+    flex: 0 0 calc((100% - 5 * var(--sp-3)) / 6);
+  }
+}
+
+@media (max-width: 1000px) {
+  .srch__card,
+  .srch__sk {
+    flex: 0 0 calc((100% - 4 * var(--sp-3)) / 5);
+  }
+}
+
+/* ─────────────────────────────────────────────
+ * 搜索页：订阅作用域选择（一订阅对应一聚合）
+ * ───────────────────────────────────────────── */
+.srch__scope {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.srch__scope-head {
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 0.35rem;
+}
+
+.srch__scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  max-height: 11rem;
+  overflow-y: auto;
+}
+
+.srch__scope-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-radius: var(--r-btn);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.srch__scope-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-1);
+}
+
+.srch__scope-item.is-on {
+  background: var(--accent-soft);
+  color: #fff;
+  font-weight: 600;
+}
+/* 搜索中提示：说明耗时原因，避免用户以为卡死 */
+.srch__hint {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: var(--sp-3) 0 var(--sp-2);
+}
+
+.srch__hint-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.srch__hint-desc {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  max-width: 44rem;
+}
+/* 作用域标题右侧：显示「仅搜：X」让用户随时确认范围 */
+.srch__scope-current {
+  margin-left: 0.4rem;
+  color: var(--accent);
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* 「未轮到」标签：用不同色区分「不是源坏了，是没时间查」 */
+.srch__failed-tag.is-pending {
+  color: var(--accent);
+}
+
+.srch__failed-note {
+  padding: 0.4rem 0.5rem 0.2rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  border-top: 1px dashed var(--line);
+  margin-top: 0.2rem;
+}
+/* 「另有 N 个站点也有」角标：右下角，不与左上角来源标签冲突 */
+.srch__alt {
+  position: absolute;
+  right: 0.3rem;
+  bottom: 0.3rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 82%, transparent);
+  color: var(--on-accent);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.4;
+  backdrop-filter: blur(4px);
+}

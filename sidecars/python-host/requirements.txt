@@ -1,0 +1,15 @@
+# [mediahub-host] python 宿主依赖声明
+#
+# 本宿主**只依赖 Python 标准库**（3.10+）：json / threading / urllib / html.parser /
+# hashlib / base64 / gzip / zlib / importlib。离线环境 `pip install -r` 哪怕全失败，
+# main.py 依然能跑。
+#
+# 下面两条都不是宿主本身需要的，而是**源（spider）**可能 import 的常见第三方库。
+# 它们被刻意注释掉：需要哪个源再取消注释，避免给不含该功能的部署引入安装负担。
+#
+# 若源里 `import lxml` 而环境缺包，加载器会捕获 ImportError 并写 stderr
+#   [mediahub-host][ERROR] failed to import spider ...: ModuleNotFoundError: No module named 'lxml'
+# 然后 capabilities 为空，宿主**不会崩溃**。
+
+# pycryptodome==3.20.0      # 部分源的 AES/DES 解密（常见于带加密接口的站点）
+# lxml==5.2.2               # 部分源用 lxml.html 做解析；宿主内置 compat 不需要它

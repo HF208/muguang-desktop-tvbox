@@ -1,0 +1,200 @@
+/* DisclaimerGate.css — 首次运行免责声明
+ *
+ * 设计要求（用户明确提的）：居中。
+ *
+ * 视觉取向：这是一份**需要被认真读**的文本，不是普通提示。
+ * 所以：
+ *   - 严格居中，不贴边、不做侧滑
+ *   - 正文用可读的行高（1.75）与分节标题，避免糊成一团
+ *   - 主行动按钮唯一且醒目，不提供「跳过」（同意是使用前提）
+ *   - 颜色全部走 tokens 变量，六个主题皮肤自动适配
+ */
+
+.dsc {
+  position: fixed;
+  inset: 0;
+  z-index: 400; /* 高于所有其它弹窗：它是启动流程的第一道门 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  background: var(--bg);
+}
+
+/* 启动早期背景是空的，加一层柔光避免大片纯色显得像卡死 */
+.dsc::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 80% 60% at 50% 40%,
+    var(--accent-soft),
+    transparent 70%
+  );
+  pointer-events: none;
+}
+
+.dsc__box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(42rem, 100%);
+  max-height: min(46rem, 92vh);
+  border-radius: var(--r-card);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 40px 90px -32px rgba(0, 0, 0, 0.95);
+  overflow: hidden;
+}
+
+/* ── 头部 ── */
+.dsc__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-5) var(--sp-4);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.dsc__icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dsc__head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.dsc__title {
+  margin: 0 0 0.15rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text);
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+}
+
+.dsc__sub {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-2);
+}
+
+.dsc__ver {
+  flex: none;
+  align-self: flex-start;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--r-pill);
+  background: var(--card);
+  border: 1px solid var(--line-soft);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+/* ── 正文 ── */
+.dsc__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  scrollbar-width: thin;
+  scrollbar-color: var(--card-raise) transparent;
+}
+
+.dsc__body::-webkit-scrollbar {
+  width: 6px;
+}
+.dsc__body::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--card-raise);
+}
+
+.dsc__item {
+  /* 左侧竖条：把每一节框起来，读起来有节奏 */
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-soft);
+}
+
+.dsc__item-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.dsc__item-text {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.8;
+  color: var(--text-2);
+}
+
+.dsc__item-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.dsc__item-text code {
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  background: var(--card-raise);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.85em;
+}
+
+/* ── 底部 ── */
+.dsc__foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  border-top: 1px solid var(--line-soft);
+  background: var(--bg-soft);
+}
+
+.dsc__agree-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.dsc__btn {
+  width: 100%;
+  max-width: 20rem;
+  min-height: 2.75rem;
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+}
+
+/* 矮窗口（<760px 高）：收紧留白，保证按钮始终可见 */
+@media (max-height: 760px) {
+  .dsc__head {
+    padding: var(--sp-4);
+  }
+  .dsc__body {
+    padding: var(--sp-3) var(--sp-4);
+    gap: var(--sp-3);
+  }
+  .dsc__foot {
+    padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  }
+}

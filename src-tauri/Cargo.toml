@@ -1,0 +1,85 @@
+[package]
+name = "mediahub"
+version = "0.1.0"
+description = "MediaHub - 桌面影音聚合中心"
+authors = ["MediaHub"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "mediahub_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# `unstable` 提供多 Webview 支持（`WebviewBuilder` / 子 webview 窗口）。
+# 芒果官源取不到直链（pcweb 接口要 tk2 签名，纯 HTTP 侧算不出来），
+# 唯一能在**应用内**播放的办法是开一个内嵌 Webview 加载站内播放页 ——
+# 用户的诉求正是「不要跳到浏览器」，所以这个特性是必需的。
+tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset", "unstable"] }
+tauri-plugin-shell = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# 解析用户传入的播放页地址（校验 scheme/host）。
+# tauri 自己也依赖它，这里显式声明以便直接使用。
+url = "2"
+
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "process",
+    "io-util",
+    "net",
+    "sync",
+    "time",
+    "fs",
+] }
+
+reqwest = { version = "0.12", default-features = false, features = [
+    "rustls-tls",
+    "stream",
+    "json",
+    "gzip",
+] }
+
+futures = "0.3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+async-trait = "0.1"
+thiserror = "2"
+parking_lot = "0.12"
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    # 作业对象：让 JVM / mpv 等子进程随主进程一起结束
+    # （CreateJobObjectW 的参数引用 SECURITY_ATTRIBUTES，故需要 Win32_Security）
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_Security",
+    # 物理内存查询：jvm_heap_mb() 需要
+    "Win32_System_SystemInformation",
+    # Windows 系统定位（天气用）：比 IP 定位准得多，能到街区级
+    "Devices_Geolocation",
+    "Foundation",
+    # 地名繁简转换：LCMapStringW（比手写映射表可靠，不漏生僻字）
+    "Win32_Globalization",
+] }
+
+[profile.release]
+# 体积与启动速度优先：这是给用户下载的桌面应用
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[features]
+# 这个 feature 用于启用 Tauri 的 custom-protocol（生产打包必需）
+custom-protocol = ["tauri/custom-protocol"]
+default = ["custom-protocol"]

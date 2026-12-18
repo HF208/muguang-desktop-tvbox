@@ -1,0 +1,19 @@
+{
+  "name": "@mediahub/drpy-host",
+  "version": "1.0.0",
+  "description": "MediaHub drpy/Node source executor sidecar (NDJSON over stdio)",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {},
+  "optionalPeerNotes": {
+    "drpy-node": "OPTIONAL peer. Not required and intentionally left out of dependencies: this host runs fully offline on Node built-ins (readline, fetch, node:crypto, node:fs). loader.mjs tries `await import('drpy-node')` inside try/catch and silently falls back to the builtin loader when it is absent. To enable it, `pnpm add drpy-node` in this directory — the host will detect and prefer it at __init time."
+  },
+  "devDependencies": {}
+}

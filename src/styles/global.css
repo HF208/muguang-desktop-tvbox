@@ -1,0 +1,369 @@
+/* global.css — 归一化、10-foot 字号基线、通用控件（按钮/输入/骨架屏/Toast/滚动条） */
+@import './tokens.css';
+@import './themes.css';
+@import './fonts.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  /* ## 10-foot UI 字号基线
+   *
+   * 全站用 rem，所以改这一个值就能等比缩放整个界面
+   * （字号、间距、圆角、图标全部跟着走）。
+   *
+   * 由 `data-size` 档位控制（见 fonts.css）：
+   *   s / m / l / xl 对应不同基准
+   *
+   * 原来写死 clamp(12px, 0.8333vw, 28px)，1080p 上只有 16px，
+   * 列表和侧栏明显偏小 —— 用户反馈「字体太小」就是这个。
+   * 现在默认档（m）在 1080p 约 18px。
+   */
+  font-size: var(--base-size, clamp(15px, 0.98vw, 29px));
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow: hidden; /* 桌面应用：滚动交给内部容器，避免整页弹性滚动 */
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-weight: 600;
+  line-height: 1.25;
+  font-family: var(--font-display);
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+}
+
+/* 统一禁止默认 focus 轮廓（焦点由 box-shadow/outline 自绘） */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: none;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* ---------- 光标随控制条隐藏 ---------- */
+/*
+ * 播放控制条 3s 无操作淡出时，由 PlayerPage 给 <body> 加 .cursor-hidden。
+ *
+ * 用 body 级而不是只挂播放区：窗口模式下最上方那条 40px 标题栏
+ * 属于窗口 chrome，不在 .player 里 —— 控制条都消失了，
+ * 光标还在标题栏上晃很出戏，所以整窗一起隐藏。
+ * 鼠标一动 PlayerPage 就会摘掉这个类，光标随即回来。
+ */
+body.cursor-hidden,
+body.cursor-hidden * {
+  cursor: none !important;
+}
+
+/* ---------- 滚动条 ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: var(--r-pill);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--card-raise);
+}
+
+/* ---------- 通用按钮 ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border-radius: var(--r-btn);
+  background: var(--card-raise);
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    transform var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+.btn:hover:not(:disabled) {
+  background: var(--card-raise);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn--primary {
+  background: var(--accent);
+  /* 用 --on-accent 而不是写死 #fff：
+     极简黑主题的 accent 是纯白，写死白色就是白底白字（看不见）。
+     现在各主题自己给「accent 上的文字色」。 */
+  color: var(--on-accent);
+}
+.btn--primary:hover:not(:disabled) {
+  background: var(--accent);
+}
+.btn--ghost {
+  background: rgba(255, 255, 255, 0.06);
+}
+.btn--danger {
+  background: rgba(255, 92, 108, 0.14);
+  color: var(--danger);
+}
+.btn--danger:hover:not(:disabled) {
+  background: rgba(255, 92, 108, 0.24);
+}
+
+/* 焦点态：**不画**任何高亮框（应用户要求全软件取消）。
+   原来这里统一画 `outline: 2px solid accent + scale(1.04) + 焦点阴影`：
+   - 空间导航的 .is-focused 跟随鼠标悬停，停在哪个按钮哪个按钮亮框
+   - Chromium 的 :focus-visible 在点过按钮后按任意键（调音量/快进）也会亮框
+   两者叠加就是「按方向键到处冒高亮框」。
+   交互反馈统一交给各处的 :hover 样式。 */
+[data-focusable]:focus-visible,
+.is-focused {
+  outline: none;
+  box-shadow: none;
+  transform: none;
+}
+
+/* ---------- 输入框 ---------- */
+.input {
+  min-height: 2.5rem;
+  padding: 0 0.875rem;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--text);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.input::placeholder {
+  color: var(--text-3);
+}
+.input:focus {
+  border-color: var(--accent-line);
+  /* 不再画 3px accent-soft 光晕框（全软件取消焦点高亮框） */
+}
+
+/* ---------- 文本工具 ---------- */
+.u-muted {
+  color: var(--text-2);
+}
+.u-dim {
+  color: var(--text-3);
+}
+.u-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.u-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.u-clamp-4 {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------- 骨架屏 ---------- */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--card);
+  border-radius: var(--r-card);
+}
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.055) 45%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: shimmer 1.35s infinite linear;
+}
+@keyframes shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* ---------- 空态 / 错误态 ---------- */
+.state-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 3rem 1.5rem;
+  border-radius: var(--r-card);
+  border: 1px dashed var(--line);
+  background: rgba(255, 255, 255, 0.015);
+  color: var(--text-2);
+  text-align: center;
+}
+.state-block__title {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.state-block__desc {
+  max-width: 36rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.state-block--error {
+  border-color: rgba(255, 92, 108, 0.35);
+  background: rgba(255, 92, 108, 0.06);
+}
+
+/* ---------- Toast ---------- */
+.toast-layer {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.toast {
+  max-width: 30rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line);
+  background: var(--line-soft);
+  box-shadow: 0 18px 40px -22px #000;
+  font-size: 0.875rem;
+  animation: toast-in 220ms var(--ease);
+}
+.toast--error {
+  border-color: rgba(255, 92, 108, 0.45);
+  color: var(--danger);
+}
+.toast--ok {
+  border-color: rgba(62, 207, 142, 0.4);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* ---------- 无障碍 / 降级 ---------- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  [data-focusable]:focus-visible,
+  .is-focused {
+    transform: none;
+  }
+}
+
+/* 播放页容器：正常含标题栏，全屏时占满整窗 */
+.app-shell--player {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 全屏：标题栏已隐藏，容器顶到窗口最上沿。
+   `padding-top: 0` 是关键：`.app-shell` 默认给标题栏让位 38px，
+   全屏时标题栏卸载了但 padding 还在 —— 顶部留出一条黑带、
+   画面整体下移、底部字幕被裁。用双类选择器压过 `.app-shell` 的规则。 */
+.app-shell.app-shell--player-full {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  padding-top: 0;
+}

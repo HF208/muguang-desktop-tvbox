@@ -1,0 +1,4 @@
+# pnpm 配置（pnpm 10+ 起，构建脚本白名单等设置从 package.json 迁移到这里）
+# esbuild 是 Vite 的依赖，必须允许执行其安装脚本，否则 vite build 会失败。
+onlyBuiltDependencies:
+  - esbuild

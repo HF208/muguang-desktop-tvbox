@@ -1,0 +1,643 @@
+/* Vod.css — 点播页：订阅标签行 + 大海报网格 + 分页 */
+.vod {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.vod__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: calc(var(--topbar-h) + var(--sp-4)) var(--sp-6) 0;
+  /* 两侧各留滚动条槽位，左右内边距才不会一宽一窄 */
+  scrollbar-width: thin;
+  scrollbar-color: var(--card-raise) transparent;
+  scrollbar-gutter: stable both-edges;
+}
+
+/* ── 当前订阅信息条 ──
+   本页不放选择器（切换在订阅页做），这里只标出「你在看哪个库」。 */
+.vod__sub-bar {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.vod__sub-name {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.vod__sub-meta {
+  font-size: 0.85rem;
+}
+
+/* ── 站点分类标签 ──
+   与订阅签同款胶囊，但尺寸略小一级：分类是二级切换，不该和订阅同级。 */
+.vod__cats {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: var(--sp-4);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 0.25rem;
+  scrollbar-width: none;
+}
+
+.vod__cats::-webkit-scrollbar {
+  display: none;
+}
+
+.vod__cat {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 2rem;
+  padding: 0 0.875rem;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-2);
+  font-size: 0.9rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.vod__cat:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+
+/* 选中：白底黑字，与订阅签的选中态保持同一套语言 */
+.vod__cat--active {
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 650;
+}
+
+/* 不可用分类（源没给 type_id）：置灰 + 禁用光标，明确表示点了没反应 */
+.vod__cat--disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.vod__cat--disabled:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-2);
+}
+
+/* ── 订阅标签 ──
+   一个标签 = 一个订阅（内容库）。横向排列，超出可滑。 */
+.vod__tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: var(--sp-3);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 0.25rem;
+  scrollbar-width: none;
+}
+
+.vod__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.vod__tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 2.25rem;
+  padding: 0 1rem;
+  border-radius: var(--r-pill);
+  /* 未选中：几乎是透明的浅底，让选中项能跳出来 */
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-2);
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.vod__tab:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+
+/* 选中：白底黑字，与参考站一致，对比最强 */
+.vod__tab--active {
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 650;
+}
+
+.vod__sub-info {
+  margin-bottom: var(--sp-3);
+  font-size: 0.85rem;
+}
+
+/* ── 海报网格 ──
+   一屏 6 张（参考站是 6 列），间距比首页海报墙略大，
+   因为这里是主内容区不是推荐位。 */
+.vod__grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--sp-4) var(--sp-3);
+}
+
+.vod__skeleton {
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-card);
+}
+
+.vod__pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: var(--sp-5) 0 var(--sp-2);
+}
+
+.vod__pager-info {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.vod__bottom-pad {
+  height: var(--sp-6);
+}
+
+/* 响应式：列数随宽度收敛，避免窄屏把海报压成细条 */
+@media (max-width: 1500px) {
+  .vod__grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1200px) {
+  .vod__grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .vod__grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ---------- 聚合搜索 ---------- */
+.vod__site--agg {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.vod__agg-note {
+  margin-bottom: var(--sp-3);
+  font-size: 0.9rem;
+}
+
+.vod__agg-group {
+  margin-bottom: var(--sp-5);
+}
+
+.vod__agg-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: var(--sp-2);
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.vod__agg-site {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vod__agg-failed {
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-btn);
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--line-soft);
+  font-size: 0.9rem;
+}
+
+.vod__agg-failed summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.vod__agg-failed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: var(--sp-2);
+}
+
+.vod__agg-failed-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: 0.85rem;
+}
+
+.vod__agg-failed-name {
+  flex: none;
+  min-width: 5rem;
+  color: var(--text-2);
+}
+
+.vod__agg-badge {
+  flex: none;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.vod__agg-badge--timeout {
+  background: rgba(245, 194, 41, 0.16);
+  color: var(--slow);
+}
+
+.vod__agg-badge--empty {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-3);
+}
+
+.vod__agg-badge--error {
+  background: rgba(255, 92, 108, 0.15);
+  color: var(--danger);
+}
+
+/* ── 当前片源条 ──
+   常驻在分类栏上方：源站会随时失效，用户需要随时能换站点。
+   站点名字号（1.15rem）比分类标签（0.9rem）大，所以这条要留够行高，
+   否则文字会被上下裁掉。 */
+.vod__source-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+  padding: 0.5rem 0.375rem 0.5rem 0.75rem;
+  min-height: 2.5rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-btn);
+  background: var(--bg-soft);
+}
+
+/* 「片源」标签已移除：这一行只有一个站点名 + 切换按钮，
+   标签属于冗余信息，去掉后版面更干净。 */
+
+/* 跳页输入框。
+   之前完全没写样式，flex 把它拉成和按钮一样宽的一大块，
+   看着像个奇怪的横条。这里固定成窄框，只够显示 3~4 位数字。 */
+.vod__jump {
+  flex: none;
+  width: 4.5rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  /* 允许用鼠标选中/编辑：空间导航会拦住方向键，但鼠标必须能进出 */
+  user-select: text;
+}
+
+.vod__jump::placeholder {
+  color: var(--text-3);
+}
+
+.vod__jump:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.vod__jump:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 当前站点名：整页最上方的信息主体，字号必须**大于**下面的分类标签
+   （分类是 0.9rem）。原来两者都是 0.9rem，层级完全平掉，
+   用户视线扫过去不知道该先读哪一行。 */
+.vod__source-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.vod__source-btn {
+  flex: none;
+  padding: 0.25rem 0.625rem;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+.vod__source-btn:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* 空状态里的两个按钮 */
+.vod__empty-actions {
+  display: flex;
+  gap: var(--sp-3);
+  justify-content: center;
+  margin-top: var(--sp-4);
+}
+
+/* 收藏页复用点播页的网格；这里只补网格内单元格的间距 */
+.vod__fav-cell .card {
+  margin: 0;
+}
+/* ─────────────────────────────────────────────
+ * 观看历史页
+ * 两列网格：左封面（带进度条），右信息 + 操作按钮。
+ * ───────────────────────────────────────────── */
+.history-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-top: var(--sp-3);
+}
+
+.history-cell {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr auto;
+  gap: var(--sp-3);
+  align-items: center;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--bg-soft);
+}
+
+.history-cell-skeleton {
+  height: 6rem;
+  border-radius: var(--r-card);
+}
+
+.history-cell__poster {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-btn);
+  overflow: hidden;
+  background: #000;
+  cursor: pointer;
+  aspect-ratio: 2 / 3;
+}
+
+/* 底部进度条：贴在封面下沿，直观显示看了多少 */
+.history-cell__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.history-cell__bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.history-cell__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.history-cell__name {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.history-cell__sub {
+  font-size: 0.9rem;
+}
+
+.history-cell__time {
+  font-size: 0.85rem;
+}
+
+.history-cell__actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.history-cell__btn {
+  min-height: 2.2rem;
+  font-size: 0.9rem;
+}
+/* ─────────────────────────────────────────────
+ * 本地视频列表
+ * ───────────────────────────────────────────── */
+.local-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: var(--sp-3);
+}
+
+.local-item {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr auto auto;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0.6rem var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-btn);
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+.local-item:hover {
+  border-color: var(--accent-line);
+  background: var(--card-raise);
+}
+
+/* 扩展名标记：一眼看出格式 */
+.local-item__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.7rem;
+  border-radius: var(--r-btn);
+  background: var(--bg-soft);
+  border: 1px solid var(--line-soft);
+  color: var(--text-2);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.local-item__name {
+  font-size: 0.92rem;
+  color: var(--text);
+  min-width: 0;
+}
+
+.local-item__size {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* 推荐内核角标 */
+.local-item__tag {
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--r-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.local-item__tag.is-native {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: var(--ok);
+}
+
+.local-item__tag.is-mpv {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+/* ─────────────────────────────────────────────
+ * 下载管理页
+ * ───────────────────────────────────────────── */
+.dl-section-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text);
+  margin: var(--sp-3) 0 var(--sp-2);
+}
+
+.dl-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dl-task {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--card);
+}
+
+.dl-task__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.dl-task__name {
+  font-size: 0.92rem;
+  color: var(--text);
+  min-width: 0;
+}
+
+.dl-task__pct {
+  flex: none;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dl-task__bar {
+  height: 0.35rem;
+  border-radius: var(--r-pill);
+  background: var(--bg-soft);
+  overflow: hidden;
+}
+
+.dl-task__fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+  transition: width 300ms var(--ease);
+}
+
+.dl-task__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.8rem;
+}
+
+.dl-task__cancel {
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.dl-task__cancel:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+/* 已下载项：文件名可点播放 */
+.local-item__open {
+  min-width: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.local-item__open:hover .local-item__name {
+  color: var(--accent);
+}
+
+.dl-del {
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: all var(--dur) var(--ease);
+}
+
+.dl-del:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}

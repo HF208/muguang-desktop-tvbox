@@ -1,0 +1,74 @@
+/* fonts.css — 字体方案
+ *
+ * ## 设计思路
+ *
+ * 和主题一样，字体也走 CSS 变量：`--font`（正文）、`--font-display`（标题）、
+ * `--mono`（等宽/日志）。在 <html> 上挂 `data-font="xxx"` 即可整站生效。
+ *
+ * 所有字体方案都**只用 Windows 自带字体**，不打包字体文件：
+ * 这个软件是便携版（6.5MB exe），塞一套中文字体至少 +10MB，
+ * 而系统字体已经覆盖了 99% 的使用场景。
+ */
+
+/* 1. 雅黑（默认）—— 最通用的中文界面字体，字重清晰 */
+:root[data-font='yahei'] {
+  --font: 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+}
+
+/* 2. 苹方风 —— 更现代、字形更圆润（Windows 上用微软雅黑 Light 模拟） */
+:root[data-font='modern'] {
+  --font: 'Microsoft YaHei UI Light', 'Microsoft YaHei UI', 'Segoe UI Variable',
+    'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Microsoft YaHei UI Light',
+    'Microsoft YaHei UI', sans-serif;
+  --mono: 'Cascadia Code', 'Cascadia Mono', 'Consolas', monospace;
+}
+
+/* 3. 等宽/极客 —— 全站等宽，适合看日志、也够特别 */
+:root[data-font='mono'] {
+  --font: 'Cascadia Mono', 'Consolas', 'Microsoft YaHei UI', ui-monospace, monospace;
+  --font-display: 'Cascadia Mono', 'Consolas', 'Microsoft YaHei UI', monospace;
+  --mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+}
+
+/* 4. 宋体/衬线 —— 传统书卷气，标题用衬线更有"影评"感 */
+:root[data-font='serif'] {
+  --font: 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'SimSun', 'Songti SC', 'Noto Serif CJK SC', serif;
+  --mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+}
+
+/* 5. 黑体增强 —— 更粗更醒目，远距离（电视/投影）看得清 */
+:root[data-font='bold'] {
+  --font: 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+  --mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+}
+
+/* ─────────────────────────────────────────────
+ * 字号档位
+ *
+ * 10-foot UI 的字号基线由 html { font-size } 决定，全站用 rem。
+ * 这三档只改这一个值 —— 所有间距/字号随之等比放大。
+ *
+ * 之前的 clamp(12px, 0.8333vw, 28px) 在 1080p 上算出 16px，
+ * 对桌面观影来说偏小（尤其列表和侧栏）。这次整体上调。
+ * ───────────────────────────────────────────── */
+:root[data-size='s'] {
+  /* 小：1080p 约 16px，信息密度高 */
+  --base-size: clamp(14px, 0.88vw, 26px);
+}
+:root[data-size='m'] {
+  /* 中（默认）：1080p 约 18px，舒适易读 */
+  --base-size: clamp(15px, 0.98vw, 29px);
+}
+:root[data-size='l'] {
+  /* 大：1080p 约 20px，看片/远距离 */
+  --base-size: clamp(17px, 1.1vw, 32px);
+}
+:root[data-size='xl'] {
+  /* 特大：1080p 约 23px，视力不佳或超大屏 */
+  --base-size: clamp(19px, 1.25vw, 36px);
+}
