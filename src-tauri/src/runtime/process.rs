@@ -1,0 +1,1619 @@
+//! 进程外运行时：py / drpy / jar 三种 sidecar 的统一实现。
+//! 三者协议完全一致，差异只在「怎么把程序拉起来」。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use crate::error::{Error, Result};
+use crate::model::{Detail, Item, PlayUrl, RuntimeKind, SourceSpec};
+use crate::runtime::sidecar::{now_ms, Sidecar, DEFAULT_TIMEOUT_MS, INIT_TIMEOUT_MS};
+use crate::runtime::{Capabilities, SourceRuntime};
+
+/// sidecar 可执行文件与脚本的位置。全部相对「可执行文件所在目录」解析，
+/// 这样便携版和安装版都能工作。
+#[derive(Debug, Clone)]
+pub struct SidecarPaths {
+    pub root: PathBuf,
+    pub python_exe: PathBuf,
+    pub python_host: PathBuf,
+    pub node_exe: PathBuf,
+    pub drpy_host: PathBuf,
+    pub java_exe: PathBuf,
+    pub java_host: PathBuf,
+    pub work_dir: PathBuf,
+}
+
+impl SidecarPaths {
+    /// 从一个基准目录（通常是 exe 所在目录）推导所有路径。
+    /// 打包后布局：
+    /// ```text
+    /// 暮光.exe
+    /// sidecars/python-host/main.py
+    /// sidecars/drpy-host/index.mjs
+    /// sidecars/java-host/mediahub-host.jar
+    /// runtime/python/python.exe        (embeddable, 可选)
+    /// runtime/jre/bin/java.exe         (jlink 裁出的 JRE, 可选)
+    /// runtime/node/node.exe            (可选)
+    /// ```
+    pub fn from_root(root: impl AsRef<Path>) -> Self {
+        let root = root.as_ref().to_path_buf();
+        let runtime = root.join("runtime");
+        let sidecars = root.join("sidecars");
+
+        let pick = |bundled: PathBuf, fallback: PathBuf| -> PathBuf {
+            if bundled.exists() {
+                bundled
+            } else {
+                fallback
+            }
+        };
+
+        SidecarPaths {
+            python_exe: pick(runtime.join("python").join("python.exe"), PathBuf::from("python")),
+            python_host: sidecars.join("python-host").join("main.py"),
+            node_exe: pick(runtime.join("node").join("node.exe"), PathBuf::from("node")),
+            drpy_host: sidecars.join("drpy-host").join("index.mjs"),
+            java_exe: pick(runtime.join("jre").join("bin").join("java.exe"), PathBuf::from("java")),
+            java_host: sidecars.join("java-host").join("mediahub-host.jar"),
+            work_dir: runtime.join("work"),
+            root,
+        }
+    }
+}
+
+/// 一个进程外源实例。
+pub struct ProcessRuntime {
+    spec: SourceSpec,
+    sidecar: Arc<Sidecar>,
+    caps: Capabilities,
+    timeout_ms: u64,
+    /// JAR 源专属：所属共享 JVM 的并发闸门。
+    ///
+    /// 每次业务调用都要先拿一个许可，避免几十个站点同时压同一个 JVM
+    /// （实测会让源抛 StackOverflowError / 大面积超时）。
+    host_gate: Option<Arc<tokio::sync::Semaphore>>,
+    /// 这个实例是否**成功响应过至少一次**。
+    ///
+    /// ## 为什么需要
+    ///
+    /// 部分源的首次调用要付出一次性的重成本：嗷呜（`csp_*Amns` 系列）
+    /// 的核心实现在加密包 `aowunnn.amns` 里，要先经 unidbg 模拟 ARM
+    /// 完成 AES 解密才能拿到蜘蛛类 —— 实测冷启动 16~22 秒。
+    ///
+    /// 而 `DEFAULT_TIMEOUT_MS` 是 20 秒，恰好卡在这个区间：
+    /// - 没成功过 → 首次就超时 → 记为一次「宿主机超时」；
+    /// - 连超 3 次 → `restart_jar_host` 把整个 JVM 杀掉重建；
+    /// - 重建后又得付一次 16~22 秒冷启动 → 再次超时……
+    ///
+    /// 于是形成死循环，用户看到的是「嗷呜怎么点都加载不出来」，
+    /// 而它其实完全能用（只要给够第一次的时间）。
+    ///
+    /// 现在用这个标志把「冷启动慢」和「JVM 真坏了」区分开：
+    /// 还没成功过时不计入熔断，并给足更长的首发预算。
+    warmed: std::sync::atomic::AtomicBool,
+    /// 这个 jar 是否带 Guard 加密壳（fish 壳）。
+    ///
+    /// ## 为什么要单独记
+    ///
+    /// Guard 壳的核心逻辑是 ARM `.so`，靠 unidbg/dynarmic **模拟执行**
+    /// 解密，一次 `__warm__` 实测要 30 秒以上。普通源 20 秒预算对它们
+    /// 刚够解密、来不及干活，于是「超时 → 判坏 → 重启 → 再解密 30 秒
+    /// → 再超时」，实测同一个 jar 被启动了 **64 次**，整机被拖垮。
+    ///
+    /// 有这个标记就能给它们单独放宽预算（见 `invoke` 里的 `guard_mult`）。
+    has_guard_shell: bool,
+}
+
+/// ## 共享 JAR 宿主（一个 jar 只起一个 JVM）
+///
+/// 同一个订阅里的 84 个 `csp_*` 站点**共用同一个 spider.jar**。
+/// SpiderRunner 内部本来就按「类名 + ext」缓存蜘蛛实例，
+/// 所以**一个 JVM 足以服务全部站点**。
+///
+/// 但原来的实现给每个站点各起一个 JVM：84 个站点 = 84 个 JVM，
+/// 每个占 40~120MB、冷启动 2~10 秒。进程池只有 16 个槽位，
+/// 于是 64 个源全部「未轮到」，搜索永远 0 条 ——
+/// 用户反复看到「所有订阅都搜不到」，其实是被自己的架构拖死的。
+///
+/// 这里按 jar 路径缓存宿主：同 jar 的所有站点复用同一个 sidecar，
+/// JVM 数量从「站点数」降到「jar 数」（潇洒 84 → 1）。
+static JAR_HOSTS: std::sync::OnceLock<
+    tokio::sync::Mutex<std::collections::HashMap<String, SharedHost>>,
+> = std::sync::OnceLock::new();
+
+/// 一个共享宿主 + 它的并发闸门。
+pub struct SharedHost {
+    pub sidecar: Arc<Sidecar>,
+    /// 允许同时在飞的请求数。
+    ///
+    /// ## 为什么必须限流
+    ///
+    /// SpiderRunner 内部虽然有 WORKERS 线程池，但同一个 JVM 同时处理
+    /// 几十个站点的搜索会把它压垮 —— 实测 84 个站点同时打进去时：
+    /// - 6 个源抛 `StackOverflowError`
+    /// - 5 个源 8 秒超时
+    /// 而限流后（每次只放 6 个）这些错误消失。
+    ///
+    /// 每个 JVM 4 路：既不让 JVM 饱和，又能吃掉大部分并发。
+    pub gate: Arc<tokio::sync::Semaphore>,
+    /// 最后一次被使用的时刻（Unix 毫秒）。
+    ///
+    /// ## 为什么需要它
+    ///
+    /// 共享 JVM 是 `kill_on_drop = false` 的，**没有任何机制让它退出**：
+    /// 一开机预热就拉起几个，之后一直常驻。
+    /// 实测 7 个 JVM 合计 2.7GB 挂着不释放，用户反馈「装上以后很卡」。
+    ///
+    /// 记录使用时刻，配合 `sweep_idle_hosts()` 在空闲超时后关掉它们。
+    pub last_used_ms: Arc<std::sync::atomic::AtomicI64>,
+    /// 全局 JVM 并发上限的许可。
+    ///
+    /// ## 为什么把许可放在这里而不是 `shared_jar_host` 的局部变量
+    ///
+    /// `SharedHost` 是**缓存复用**的：同一个 jar 只启一次 JVM，之后所有
+    /// 站点共享它。如果许可随函数返回就释放，那「上限」只在启动的那一
+    /// 瞬间生效，多个 JVM 依然会同时存在。
+    ///
+    /// 所以许可跟着宿主走：宿主活着 = 占着名额；宿主被空闲回收
+    /// （`sweep_idle_hosts` 里 `map.remove` 后 drop 掉 `SharedHost`）
+    /// = 名额自动归还。
+    /// 用 `OwnedSemaphorePermit` 就不用管手动 release。
+    pub _jvm_permit: Option<Arc<tokio::sync::OwnedSemaphorePermit>>,
+}
+
+impl SharedHost {
+    /// 标记这个宿主刚被用过。
+    pub fn touch(&self) {
+        self.last_used_ms
+            .store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// 每个共享 JVM 的并发上限。
+///
+/// ## 对齐 WinBox：用满 SpiderRunner 的线程池
+///
+/// SpiderRunner 内部是 `newFixedThreadPool(24)`。WinBox 的做法是
+/// **一次性把几十个源的请求全丢进去**，让那 24 个线程自己排队处理 ——
+/// 84 个源只需 84/24 ≈ 3.5 轮，实测 7~8 秒出结果。
+///
+/// 我之前把这里压到 6（误以为是它导致 ArrayStoreException），
+/// 结果是 84/6 = 14 轮、28 秒 —— **白白慢了 4 倍**。
+/// 而那个异常其实来自个别源自身的 bug（与并发无关，
+/// 那几个源单独调用也照样报错）。
+///
+/// 现在用 24：与线程池 1:1，既不浪费也不超配。
+const PER_HOST_CONCURRENCY: usize = 24;
+
+fn jar_hosts() -> &'static tokio::sync::Mutex<std::collections::HashMap<String, SharedHost>> {
+    JAR_HOSTS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// 全局同时在跑的 JVM 数量上限。
+///
+/// ## 为什么必须有这个上限
+///
+/// JAR 源走「共享宿主」路径：**同一份 jar 的所有站点共用一个 JVM**，
+/// 所以池里那套 py/js/drpy 的进程槽位（16 个）**管不到它们**。
+/// 而聚合搜索会一次投几十个源进去，每个不同 jar 就是一个 JVM。
+///
+/// 实测：搜一个词启动了 **95 个 JVM**，整机卡死（可用内存只剩 0.5GB）。
+///
+/// ## 为什么是 6
+///
+/// 单个 JVM 实测常驻 300~600MB（`-Xmx640m` 上限，Guard 系解密后堆吃得更满）。
+/// 6 个 ≈ 1.8~3.6GB，对 16GB 机器留足余量。
+///
+/// 不能更小：预热会占 1 个、搜索里的 jar 源（豆瓣/片单）也要名额，
+/// 压到 2~3 会让「豆瓣和片单永远搜不到」。
+/// 想放宽可以用环境变量 `MEDIAHUB_MAX_JVM` 调。
+const MAX_LIVE_JVM_DEFAULT: usize = 6;
+
+fn max_live_jvm() -> usize {
+    std::env::var("MEDIAHUB_MAX_JVM")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(MAX_LIVE_JVM_DEFAULT)
+}
+
+/// 全局 JVM 闸门（启动新宿主前必须先拿到许可）。
+fn jvm_gate() -> &'static Arc<tokio::sync::Semaphore> {
+    static G: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    G.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(max_live_jvm())))
+}
+
+/// 取（或启动）某个 jar 对应的共享 sidecar。
+async fn shared_jar_host(
+    jar_key: &str,
+    program: &std::path::Path,
+    args: &[String],
+    extra_env: &[(&str, String)],
+    timeout_ms: u64,
+) -> Result<SharedHost> {
+    // ## 先抢全局许可，**再**拿 map 锁
+    //
+    // 顺序很关键：如果像原来那样先 `jar_hosts().lock()` 再等信号量，
+    // 那么拿不到许可的任务会**持着锁**干等（最长 `timeout_ms`），
+    // 其他所有 jar 的请求全被堵在锁上 —— 既是死锁风险，也让
+    // 「上限」形同虚设（排队者一旦拿到许可立刻建 JVM，加上原本的
+    // 那批，实际存活数会明显超过上限）。
+    //
+    // 正确做法：
+    //   1. 先看缓存里有没有活的宿主（**短锁**，立刻释放）；
+    //   2. 没有才去等许可；
+    //   3. 拿到许可后再拿锁，二次确认没人抢先建过。
+    {
+        let map = jar_hosts().lock().await;
+        if let Some(h) = map.get(jar_key) {
+            if h.sidecar.is_alive() {
+                h.touch();
+                return Ok(SharedHost {
+                    sidecar: h.sidecar.clone(),
+                    gate: h.gate.clone(),
+                    last_used_ms: h.last_used_ms.clone(),
+                    _jvm_permit: None,
+                });
+            }
+        }
+    }
+
+    // ## 启动新 JVM 前先抢全局许可
+    //
+    // 许可要跟着宿主生命周期走（存进 `SharedHost`），不能只做局部变量：
+    // 局部变量一返回就释放，上限只在启动那一瞬间生效。
+    //
+    // 等不到就立刻回报「忙」，**不排队**。搜索场景里排队没有意义 ——
+    // 用户宁可看到「源繁忙」也不愿意机器卡死，而且排队会把
+    // 整体搜索时间拖到几十秒。
+    let permit = match jvm_gate().clone().try_acquire_owned() {
+        Ok(p) => p,
+        Err(_) => {
+            return Err(Error::Spawn(format!(
+                "JVM 已达并发上限（{} 个），本轮跳过",
+                max_live_jvm()
+            )))
+        }
+    };
+
+    let mut map = jar_hosts().lock().await;
+    // 二次确认：等许可期间可能已有别的请求把宿主建好了
+    if let Some(h) = map.get(jar_key) {
+        if h.sidecar.is_alive() {
+            h.touch();
+            // permit 在这里被 drop，名额归还
+            return Ok(SharedHost {
+                sidecar: h.sidecar.clone(),
+                gate: h.gate.clone(),
+                last_used_ms: h.last_used_ms.clone(),
+                _jvm_permit: None,
+            });
+        }
+        map.remove(jar_key);
+    }
+    let sidecar = Sidecar::spawn_opts(
+        format!("jar:{}", jar_key),
+        program.to_string_lossy().as_ref(),
+        args,
+        extra_env,
+        timeout_ms,
+        // 共享宿主不被单个站点的 drop 牵连
+        false,
+    )
+    .await?;
+    let host = SharedHost {
+        sidecar: sidecar.clone(),
+        gate: Arc::new(tokio::sync::Semaphore::new(PER_HOST_CONCURRENCY)),
+        last_used_ms: Arc::new(std::sync::atomic::AtomicI64::new(now_ms())),
+        _jvm_permit: Some(Arc::new(permit)),
+    };
+    map.insert(
+        jar_key.to_string(),
+        SharedHost {
+            sidecar,
+            gate: host.gate.clone(),
+            last_used_ms: host.last_used_ms.clone(),
+            // **必须把许可也存进 map**，否则函数返回时 permit 被 drop、
+            // 名额立刻归还，上限就形同虚设。
+            _jvm_permit: host._jvm_permit.clone(),
+        },
+    );
+    Ok(host)
+}
+
+/// 空闲多久后关掉共享 JVM。
+///
+/// ## 取值依据
+///
+/// - 太短（如 60s）：用户看完一集回到搜索，JVM 已退出，又要付
+///   2~10 秒冷启动，体验倒退。
+/// - 太长（如 30min）：低配机上几个 JVM 挂一小时，用户一直在忍卡顿。
+///
+/// 5 分钟是折中：一次连续使用（搜索 → 看详情 → 播放）通常在 5 分钟内，
+/// 中间不会误杀；而闲置 5 分钟后释放，2.7GB 内存能还给系统。
+const IDLE_EVICT_MS: i64 = 5 * 60 * 1000;
+
+/// 关掉空闲超时的共享 JVM，返回关掉的数量。
+///
+/// ## 为什么必须有这个
+///
+/// 共享 JVM 是 `kill_on_drop = false` 启动的 —— 设计上是「不被单个站点
+/// 的 drop 牵连」，但也意味着**没有任何路径会让它退出**。
+/// 实测开机预热后 7 个 JVM 常驻 2.7GB，一直挂到程序关闭；
+/// 8GB 机器直接进入换页，用户感受是「装上以后很卡」。
+///
+/// ## 为什么可以安全关
+///
+/// 判据是「空闲」：`last_used_ms` 超过阈值才动。
+/// 正在被使用的宿主每发起一次请求都会 `touch()` 刷新，
+/// 所以不会出现「正在搜索时 JVM 被杀」。
+///
+/// 关掉后下次用到会重新拉起（`shared_jar_host` 里已有
+/// `is_alive()` 检查 + 重建逻辑）。
+pub async fn sweep_idle_hosts() -> usize {
+    let now = now_ms();
+    // 先挑出候选（拿锁时间尽量短）
+    let victims: Vec<String> = {
+        let map = jar_hosts().lock().await;
+        map.iter()
+            .filter(|(_, h)| {
+                now - h.last_used_ms.load(std::sync::atomic::Ordering::Relaxed) > IDLE_EVICT_MS
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    };
+
+    let mut n = 0usize;
+    for key in victims {
+        // 二次确认：真正删除前再检查一次是否刚好被用上
+        let host = {
+            let mut map = jar_hosts().lock().await;
+            match map.get(&key) {
+                Some(h)
+                    if now - h.last_used_ms.load(std::sync::atomic::Ordering::Relaxed)
+                        > IDLE_EVICT_MS =>
+                {
+                    map.remove(&key)
+                }
+                _ => None,
+            }
+        };
+        if let Some(h) = host {
+            h.sidecar.kill().await;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// 启动后台空闲回收任务（在应用启动时调用一次）。
+///
+/// 每 60 秒扫一次。间隔取得比 `IDLE_EVICT_MS` 小两个数量级，
+/// 保证超时后一分钟内就会被收回，不会一直挂着。
+pub fn spawn_idle_reaper() {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let n = sweep_idle_hosts().await;
+            if n > 0 {
+                // 只在真的回收了才打日志，避免每分钟刷屏
+                eprintln!("[pool] 已回收 {n} 个空闲 JVM");
+            }
+        }
+    });
+}
+
+/// 该 jar 是否已有活着的共享宿主。
+pub async fn jar_host_alive(jar_key: &str) -> bool {
+    let map = jar_hosts().lock().await;
+    map.get(jar_key).map(|h| h.sidecar.is_alive()).unwrap_or(false)
+}
+
+/// 某个共享宿主的「健康度」统计：连续超时次数。
+///
+/// ## 为什么需要它
+///
+/// SpiderRunner 是有状态的 JVM。当一个源在内部卡住（死循环、
+/// 无限重试、线程池被占），这个 JVM 会**持续变慢**，
+/// 而且不会自愈。实测同一个关键词连搜 6 次，命中数
+/// 304 → 181 → 145 → 49 → 122 → **2**，越来越差；
+/// 用户看到的就是「搜索不稳定」。
+///
+/// 对策：统计连续超时，超过阈值就把整个 JVM 重启，
+/// 让蜘蛛实例池和线程池回到干净状态。
+static HOST_TIMEOUTS: std::sync::OnceLock<
+    tokio::sync::Mutex<std::collections::HashMap<String, u32>>,
+> = std::sync::OnceLock::new();
+
+fn host_timeouts() -> &'static tokio::sync::Mutex<std::collections::HashMap<String, u32>> {
+    HOST_TIMEOUTS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// 记一次超时；返回是否该重启宿主。
+pub async fn note_host_timeout(jar_key: &str, limit: u32) -> bool {
+    let mut m = host_timeouts().lock().await;
+    let c = m.entry(jar_key.to_string()).or_insert(0);
+    *c += 1;
+    *c >= limit
+}
+
+/// 记一次成功（清零连续超时计数）。
+pub async fn note_host_ok(jar_key: &str) {
+    let mut m = host_timeouts().lock().await;
+    m.remove(jar_key);
+}
+
+/// 重启某个 jar 的共享宿主：杀掉旧 JVM，下次调度时重建。
+pub async fn restart_jar_host(jar_key: &str) {
+    let mut map = jar_hosts().lock().await;
+    if let Some(h) = map.remove(jar_key) {
+        h.sidecar.kill().await;
+    }
+    host_timeouts().lock().await.remove(jar_key);
+}
+
+/// 搜索开始前的**主动清理**：把所有共享宿主的连续超时计数清零，
+/// 并**检查线程池是否已被卡死的源占满**，坏了就重启。
+///
+/// ## 崩溃机制（实测）
+///
+/// SpiderRunner 的 `WORKERS` 是 `newFixedThreadPool(24)`。
+/// 一个源在内部死循环时线程**永不归还**；攒够 24 个之后：
+/// - 进程活着（`is_alive()` 为 true）
+/// - `__ping__` 照常响应（由主线程处理，不进 WORKERS）
+/// - **所有业务请求永远排队** → 整次搜索 0 条、耗时打满
+///
+/// 这就是「302 → 302 → 0」暴跌的机制。光靠「连续超时计数」
+/// 抓不住它（计数会被清零），必须**主动探活**。
+pub async fn health_check_hosts() {
+    // 先把跨轮的超时计数清掉（避免上一轮的残留影响判断）
+    host_timeouts().lock().await.clear();
+
+    // 收集所有宿主，逐个 ping
+    let hosts: Vec<(String, Arc<Sidecar>)> = {
+        let map = jar_hosts().lock().await;
+        map.iter()
+            .map(|(k, h)| (k.clone(), h.sidecar.clone()))
+            .collect()
+    };
+
+    for (key, sc) in hosts {
+        // 3 秒内 ping 不回 = 线程池或主线程都堵了，直接重启
+        if !sc.ping_quick(3_000).await {
+            restart_jar_host(&key).await;
+        }
+    }
+}
+
+/// 是否有任何共享宿主（用于判断要不要做清理）。
+pub async fn has_jar_hosts() -> bool {
+    !jar_hosts().lock().await.is_empty()
+}
+
+/// 把站点的 jar 引用规范化成「实际会被加载的本地路径」。
+///
+/// ## 为什么进程池也需要它
+///
+/// 池要判断「这个站点能不能复用同 jar 的共享 JVM」，判据是 jar 的身份。
+/// 但 `spec.jar` 在启动流程里会被改写成**本地路径**（URL → 缓存文件 →
+/// dex 转 jar），而池拿到的是**原始 URL** —— 两边算出的 key 不一样，
+/// 于是池永远认为「还没宿主」，每个站点都去占一个新槽位，
+/// 84 个站点就把槽位打满，后 64 个全部「未轮到」。
+///
+/// 这里把规范化逻辑抽出来，保证池和启动流程用同一个身份。
+pub fn normalized_jar_key(spec: &SourceSpec, paths: &SidecarPaths) -> String {
+    if spec.kind != crate::model::RuntimeKind::Jar || spec.jar.is_empty() {
+        return spec.jar.clone();
+    }
+    // 与 start_in_mode 相同的推导：URL → 本地缓存路径
+    local_jar_path(&spec.jar_url().to_string(), paths)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| spec.jar.clone())
+}
+
+impl ProcessRuntime {
+    /// 拉起 sidecar 并完成 `__init` 握手。
+    pub async fn start(
+        spec: SourceSpec,
+        paths: &SidecarPaths,
+        proxy: &str,
+        timeout_ms: u64,
+    ) -> Result<Self> {
+        let mode = spec.kind.as_str().to_owned();
+        Self::start_in_mode(spec, paths, proxy, timeout_ms, &mode).await
+    }
+
+    /// 显式指定宿主模式。`mode` 会写进 `__init.config.mode`，
+    /// 允许 Node 宿主同时承担 drpy 与 js 两种源的加载逻辑（复用同一可执行文件）。
+    pub async fn start_in_mode(
+        mut spec: SourceSpec,
+        paths: &SidecarPaths,
+        proxy: &str,
+        timeout_ms: u64,
+        mode: &str,
+    ) -> Result<Self> {
+        // ── JAR 源：先把 DEX 转成 JVM 能读的 jar ──
+        //
+        // spider.jar 实际是 Android DEX 格式（只有 classes.dex），
+        // JVM 的 Class.forName 读不了。这里在启动 JVM 前完成转换。
+        // 转换结果按「大小+时间戳」缓存，第二次起零成本。
+        //
+        // ★ shim 目录要带出这个分支，供后面启动 JVM 时注入 PATH ★
+        let mut shim_dir: Option<PathBuf> = None;
+        if spec.kind == crate::model::RuntimeKind::Jar && !spec.jar.is_empty() {
+            let jvm_paths = crate::runtime::jarpipe::JvmPaths::from_root(&paths.root);
+            let src = local_jar_path(&spec.jar_url().to_string(), paths);
+
+            match src {
+                Some(local) if local.exists() => {
+                    // 准备 PATH 垫片（安卓源会 exec chmod）
+                    //
+                    // ★ 必须把返回目录注入子进程的 PATH ★
+                    // 壳里的代码会 `Runtime.exec("chmod")`（安卓源普遍这么做，
+                    // 用来给自己解压出来的 .so / Go 二进制加执行位）。Windows 上
+                    // 没有 chmod，调用直接抛：
+                    //   IOException: Cannot run program "chmod": CreateProcess error=2
+                    // 嗷呜实测会连抛 3 次，每次都在关键初始化路径上，既拖慢加载，
+                    // 也可能让后续步骤拿不到已就绪的二进制。垫片就是个返回 0 的
+                    // .cmd，加上就好。
+                    shim_dir = crate::runtime::jarpipe::ensure_shims(&jvm_paths.shim_dir).ok();
+                    let need_convert = crate::runtime::jarpipe::is_dex_jar(&local).unwrap_or(false);
+                    if need_convert {
+                        match crate::runtime::jarpipe::convert_dex_to_jar(
+                            &jvm_paths,
+                            &local,
+                            &crate::log::Logger::new(),
+                        )
+                        .await
+                        {
+                            Ok(converted) => {
+                                spec.jar = converted.to_string_lossy().to_string();
+                            }
+                            Err(e) => {
+                                return Err(Error::Internal(format!("JAR 源准备失败（{e}）")));
+                            }
+                        }
+                    }
+                    // 已是 JVM 格式：直接把本地路径交给 Java 宿主，
+                    // 避免每次启动都走 URL → hash 的重算
+                    else {
+                        spec.jar = local.to_string_lossy().to_string();
+                    }
+                }
+                _ => {
+                    return Err(Error::NotFound(format!(
+                        "JAR 尚未下载到本地：{}（查找路径 {:?}，root={:?}）。请先在设置页执行「准备 JAR 源」。",
+                        spec.jar_url(),
+                        src,
+                        paths.root
+                    )));
+                }
+            }
+        }
+
+        // work_dir 必须在 build_command 之前算好：JAR 源的 SpiderRunner
+        // 需要它作为 tvbox.native.work / patch / spiderCacheDir
+        //（缺了这几个 -D，fish 壳解密链起不来，所有 Guard 系源 init 必 NPE）
+        let work_dir = paths.work_dir.join(sanitize_key(&spec.key));
+        std::fs::create_dir_all(&work_dir)?;
+
+        // ## 把壳的 ARM `.so` 解到 work_dir/so/
+        //
+        // 这一步是 Guard 系订阅（嗷呜 / 摸鱼儿 / 王二小 / 饭太硬）能否
+        // 初始化的关键。它们的 jar 是「dex + 加密载荷 + ARM .so」结构：
+        //   · 王二小  assets/wexguard_v7.so + wexguard_v8.so + wexshinidie.guard
+        //   · 饭太硬  assets/ftyguard_v7.so + ftyguard_v8.so + ftyshinidie.guard
+        //   · 嗷呜    assets/woshinidie.bin（运行时释放 .so）
+        //   · 摸鱼儿  assets/FishGuard-v7.so + FishGuard-v8.so + FishGuard.md5
+        //
+        // 壳代码通过 `findGuardSo()` 找 `tvbox.native.work/<jar>/so/*.so`，
+        // 找不到就返回 null → `InitOrigin.e` 永远为 null →
+        // FishCrypto 解密链起不来 → `init()` 拿到 null 内部对象 →
+        // `homeContent` 抛 `NullPointerException: this.oOo... is null`。
+        //
+        // 表现就是「这四个订阅的站点全部打不开」，而日志里只有一句
+        // 看起来无害的「fish 壳 initSafe 失败（按无 fish 壳继续）」。
+        //
+        // 之前从没做过这个解压 —— `copy_payload_entries` 只是把 assets
+        // 原样搬进转换后的 jar，jar **内部**的 .so 不等于磁盘上的 .so。
+        if spec.kind == crate::model::RuntimeKind::Jar {
+            if let Some(local) = local_jar_path(&spec.jar_url().to_string(), paths) {
+                if let Err(e) = crate::runtime::jarpipe::extract_native_libs(&local, &work_dir) {
+                    // 解压失败不该挡住启动：没有 .so 的普通 jar 本来就不需要这一步
+                    crate::log::Logger::new().warn(
+                        "runtime",
+                        &format!("提取 JAR 原生库失败（{e}）：{}", spec.key),
+                    );
+                }
+            }
+        }
+
+        let (program, args) = build_command(&spec, paths, mode, &work_dir)?;
+
+        // ## 子进程环境：把 shim 目录塞进 PATH 最前面
+        //
+        // 只有 JAR 分支会设置 shim_dir，其它运行时（py/js/drpy）不需要。
+        // 用 `prepend_env` 而不是 `env`：必须**保留**原有 PATH（java.exe 自身
+        // 可能依赖系统 PATH 上的 DLL），只在最前面插一段。
+        let mut extra_env: Vec<(&'static str, String)> = Vec::new();
+        if let Some(ref shim) = shim_dir {
+            let old = std::env::var("PATH").unwrap_or_default();
+            // Windows 分隔符是 ';'。shim 放最前 → 优先命中 chmod.cmd
+            let combined = if old.is_empty() {
+                shim.to_string_lossy().to_string()
+            } else {
+                format!("{};{}", shim.to_string_lossy(), old)
+            };
+            extra_env.push(("PATH", combined));
+        }
+
+        let name = format!("{}({})", spec.kind.as_str(), spec.key);
+        // ## JAR 源：复用「按 jar 共享」的宿主进程
+        //
+        // 同一订阅的几十个 csp_* 站点共用同一个 spider.jar，
+        // SpiderRunner 按「类名+ext」缓存实例，所以一个 JVM 就够。
+        // 这里不再每个站点起一个 JVM（那是 84 个进程、必然打爆进程池）。
+        let host = if spec.kind == crate::model::RuntimeKind::Jar {
+            Some(
+                shared_jar_host(
+                    &spec.jar.clone(),
+                    &program,
+                    &args,
+                    &extra_env,
+                    timeout_ms,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let host_gate = host.as_ref().map(|h| h.gate.clone());
+        let sidecar = match host {
+            Some(h) => h.sidecar,
+            None => {
+                Sidecar::spawn(
+                    name,
+                    program.to_string_lossy().as_ref(),
+                    &args,
+                    &extra_env,
+                    timeout_ms,
+                )
+                .await?
+            }
+        };
+
+        // ── 握手 ──
+        //
+        // JAR 源用 SpiderRunner 协议：没有统一的 `__init`，最接近的是 `__warm__`
+        // ——它会加载蜘蛛类、`new` 实例、跑 `init(ext)`，然后放进实例池，
+        // 让用户第一次搜索/进源时不必再付类加载与 init 的代价。
+        //
+        // 其它运行时（py/js/drpy）仍走原来的 `__init`。
+        let resp: Value = if spec.kind == crate::model::RuntimeKind::Jar {
+            let req = json!({
+                "className": crate::runtime::runner::api_to_class(&spec.api),
+                "method": "__warm__",
+                "args": [spec.ext],
+            });
+            let raw = sidecar
+                .call_flat("__warm__", req, INIT_TIMEOUT_MS)
+                .await?;
+            // 预热失败不应让整个源起不来：很多源的 init 会报错但功能仍可用，
+            // 真正的错误留给首次业务调用暴露。
+            match crate::runtime::runner::unwrap_envelope(&raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("[WARN] {} 预热未成功（继续启动）: {e}", spec.key);
+                    Value::Null
+                }
+            }
+        } else {
+            let init = json!({
+                "config": {
+                    "key": spec.key,
+                    "name": spec.name,
+                    "type": spec.kind.as_str(),
+                    "mode": mode,
+                    "api": spec.api,
+                    "ext": spec.ext,
+                },
+                "site": {
+                    "key": spec.key,
+                    "name": spec.name,
+                    "origin": spec.origin,
+                },
+                "timeoutMs": timeout_ms,
+                "workDir": work_dir.to_string_lossy(),
+                "proxy": proxy,
+            });
+            sidecar
+                .call_with_timeout("__init", init, INIT_TIMEOUT_MS)
+                .await?
+        };
+
+        // SpiderRunner 没有 capabilities 声明，按「全支持」处理
+        let caps = if spec.kind == crate::model::RuntimeKind::Jar {
+            Capabilities { search: true, detail: true, play: true }
+        } else {
+            parse_caps(&resp)
+        };
+        // 必须在 `spec` 被 move 进结构体之前算好。
+        // 判据与 runner 里「要不要挂 initorigin-shim」保持一致：
+        // jar 内是否含 `com/github/catvod/spider/*Guard.class`。
+        let has_guard_shell = spec.kind == crate::model::RuntimeKind::Jar
+            && crate::runtime::runner::jar_has_guard_class(std::path::Path::new(&spec.jar));
+        Ok(ProcessRuntime {
+            spec,
+            sidecar,
+            caps,
+            timeout_ms,
+            host_gate,
+            // 握手成功不代表「业务调用已经验证过」：冷启动的解密成本
+            // 是在第一次 home/category 时才付的，所以这里从 false 开始。
+            warmed: std::sync::atomic::AtomicBool::new(false),
+            has_guard_shell,
+        })
+    }
+
+    fn ensure(&self, cap: &str, enabled: bool) -> Result<()> {
+        if enabled {
+            Ok(())
+        } else {
+            Err(Error::Unsupported(cap.to_owned()))
+        }
+    }
+
+    fn not_alive(&self) -> Error {
+        Error::ProcessGone(format!("{} 进程已退出", self.spec.key))
+    }
+
+    /// 统一调用入口：JAR 源翻译成 SpiderRunner 的扁平协议，其它直通。
+    ///
+    /// SpiderRunner 要的是 `{id,className,method,args}`，
+    /// 与我们通用协议的 `{id,method,params}` 不同，所以走 `call_flat`。
+    async fn invoke(&self, method: &str, params: Value) -> Result<Value> {
+        if self.spec.kind == crate::model::RuntimeKind::Jar {
+            let mut p = params;
+            // ext 要随每次调用一起传：SpiderRunner 用「类名+ext」当实例池键，
+            // 且方法参数表的第一位就是 ext。
+            if let Some(o) = p.as_object_mut() {
+                o.insert("__ext".to_string(), json!(self.spec.ext));
+            }
+            let (sm, args) = crate::runtime::runner::map_call(method, &p)
+                .ok_or_else(|| Error::Unsupported(format!("JAR 源不支持 {method}")))?;
+            let req = json!({
+                "className": crate::runtime::runner::api_to_class(&self.spec.api),
+                "method": sm,
+                "args": args,
+            });
+            // 先拿共享 JVM 的并发许可：几十个站点同时打进去会把它压垮
+            // （实测出现 StackOverflowError 与大面积 8s 超时）。
+            //
+            // ## 排队时间不计入源自身的超时
+            // ## 排队等许可的窗口要**短**
+            //
+            // 之前写成 `timeout_ms * 8`（20s × 8 = 160 秒）——
+            // 等于让慢源把并发许可位长期占住，后面的源永远轮不到，
+            // 整次搜索被拖到 45 秒全局超时还只出几条结果。
+            //
+            // 实测：同一关键词连搜，命中数 305 → 305 → **0**，
+            // 耗时 9s → 9s → 45s。就是被慢源堵死的。
+            //
+            // 现在最多排 12 秒：等不到就放弃这个源（记为 timeout），
+            // 把许可让给真正能出结果的源。宁可少一个源，
+            // 也不能让整批被一个卡死的源拖垮。
+            let _permit = match &self.host_gate {
+                Some(g) => Some(
+                    tokio::time::timeout(
+                        std::time::Duration::from_millis(12_000),
+                        g.clone().acquire_owned(),
+                    )
+                    .await
+                    .map_err(|_| Error::Timeout(12_000))?
+                    .map_err(|_| Error::Internal("共享宿主已关闭".into()))?,
+                ),
+                None => None,
+            };
+            // ## 请求原文落临时文件（诊断「手动能搜到、应用搜不到」）
+            //
+            // 唯一可靠的定位手段是看**应用实际发出的 args**。
+            // 这里直接写文件，不依赖日志器（ProcessRuntime 拿不到 AppState）。
+            // 排查结束后删掉即可。
+            if method == "search" {
+                use std::io::Write;
+                let p = std::env::temp_dir().join("muguang-jar-search.log");
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+                    let _ = writeln!(
+                        f,
+                        "{} api={} args={}",
+                        self.spec.key,
+                        self.spec.api,
+                        req.get("args").map(|v| v.to_string()).unwrap_or_default()
+                    );
+                }
+            }
+            // ## 冷启动给足预算
+            //
+            // 还没成功过的实例，第一次业务调用要付一次性成本
+            // （嗷呜的 ARM 解密实测 16~22 秒），用 20 秒预算必然超时。
+            // 给它 3 倍预算，且**超时不计入熔断** —— 否则
+            // 「超时 → 重启 JVM → 又冷启动 → 又超时」会无限循环。
+            let cold = !self.warmed.load(std::sync::atomic::Ordering::Relaxed);
+            /**
+             * ## Guard 壳（fish 加密壳）要给足时间
+             *
+             * 这类源的核心逻辑是 ARM `.so`，要靠 unidbg/dynarmic
+             * **模拟执行**才能解密 —— 实测一次 `__warm__` 就要 30 秒以上、
+             * `home` 也要 20 秒。而普通源的预算是 20 秒（冷启动 3 倍 = 60 秒），
+             * 对它们刚够解密、来不及干活。
+             *
+             * 更糟的是下面那段「连续超时就 restart」的逻辑：一旦判成
+             * 「JVM 坏了」就重启，重启后又要重新解密 30 秒再超时……
+             * 实测形成了**同一 jar 启动 64 次**的死循环，整机被拖垮。
+             *
+             * 所以给 Guard 壳 4 倍预算（冷启动 80 秒）。
+             */
+            let guard_mult: u64 = if self.has_guard_shell { 4 } else { 1 };
+            let budget = if cold {
+                self.timeout_ms.saturating_mul(3).saturating_mul(guard_mult)
+            } else {
+                self.timeout_ms.saturating_mul(guard_mult)
+            };
+            let raw = match self.sidecar.call_flat(method, req, budget).await {
+                Ok(r) => r,
+                Err(e) => {
+                    // 只有**已经准备好**的实例超时，才说明 JVM 真被拖坏了。
+                    // 冷启动超时属于「时间不够」，重启只会让它更慢。
+                    //
+                    // ## Guard 壳一律不因超时重启
+                    //
+                    // 它们慢是因为 ARM 模拟解密本身就慢（一次 30 秒+），
+                    // 不是 JVM 坏了。重启意味着**重新付一遍解密成本**，
+                    // 然后照样超时 —— 实测把同一个 jar 启动到 64 次，
+                    // 机器直接被拖死。宁可这次失败返回，让用户重试，
+                    // 也不要陷入重启风暴。
+                    let jar_key = self.spec.jar.clone();
+                    if !cold
+                        && !self.has_guard_shell
+                        && matches!(e, Error::Timeout(_))
+                        && crate::runtime::process::note_host_timeout(&jar_key, 3).await
+                    {
+                        crate::runtime::process::restart_jar_host(&jar_key).await;
+                    }
+                    return Err(e);
+                }
+            };
+            if method == "search" {
+                use std::io::Write;
+                let p = std::env::temp_dir().join("muguang-jar-search.log");
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+                    let _ = writeln!(f, "  => {}", raw);
+                }
+            }
+            // 结果回填健康统计：
+            // - 成功 → 标记已预热 + 清零连续超时
+            // - 超时 → 计数，连续多次就判定 JVM 已被拖坏，下次重建
+            //
+            // 注意：冷启动（`cold`）阶段的超时不计数（见上），
+            // 但**成功时一定要把 warmed 置位**，否则永远拿 3 倍预算。
+            let jar_key = self.spec.jar.clone();
+            match crate::runtime::runner::unwrap_envelope(&raw) {
+                Ok(v) => {
+                    self.warmed
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    crate::runtime::process::note_host_ok(&jar_key).await;
+                    Ok(v)
+                }
+                Err(e) => {
+                    let is_timeout = matches!(e, Error::Timeout(_));
+                    // Guard 壳不因超时重启（理由见上面那段注释）
+                    if !cold
+                        && !self.has_guard_shell
+                        && is_timeout
+                        && crate::runtime::process::note_host_timeout(&jar_key, 3).await
+                    {
+                        // 连续 6 次超时 = JVM 状态已坏（实测连搜 6 次
+                        // 会从 304 条衰减到 2 条），重启回干净状态
+                        crate::runtime::process::restart_jar_host(&jar_key).await;
+                    }
+                    Err(e)
+                }
+            }
+        } else {
+            self.sidecar.call(method, params).await
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl SourceRuntime for ProcessRuntime {
+    fn spec(&self) -> &SourceSpec {
+        &self.spec
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.caps
+    }
+
+    fn is_alive(&self) -> bool {
+        self.sidecar.is_alive()
+    }
+
+
+    async fn search(&self, key: &str, page: u32, quick: bool) -> Result<Vec<Item>> {
+        self.ensure("search", self.caps.search)?;
+        if !self.is_alive() {
+            return Err(self.not_alive());
+        }
+        let v = self
+            .invoke("search", json!({"key": key, "page": page, "quick": quick}))
+            .await?;
+
+        // ## 必须做字段归一化，不能直接 from_value::<Item>
+        //
+        // TVBox 源返回的列表项用的是 `vod_*` 系列字段：
+        //   {"vod_id":"...","vod_name":"庆余年","vod_pic":"https://...","vod_remarks":"全46集"}
+        // 而我们的 `Item` 要求 `{id,name,pic,remarks}`。
+        //
+        // 原来这里直接 `serde_json::from_value::<Item>(x)`，
+        // 字段名对不上 → **每一条都反序列化失败 → 被 .ok() 静默丢弃**，
+        // 最终返回空数组。这就是「源明明返回了大量真实数据、
+        // 应用却一条都搜不到」的根因（实测响应里有完整海报与片名）。
+        //
+        // `parse_vod_list` 同时认 `vod_*` 与短名两种写法，统一走它。
+        Ok(crate::commands::parse_vod_list_pub(&v))
+    }
+
+    async fn detail(&self, id: &str) -> Result<Detail> {
+        self.ensure("detail", self.caps.detail)?;
+        if !self.is_alive() {
+            return Err(self.not_alive());
+        }
+        let v = self.invoke("detail", json!({"id": id})).await?;
+        // SpiderRunner 返回 {list:[{...}]}，取第一个元素
+        let node = v
+            .get("list")
+            .and_then(|x| x.as_array())
+            .and_then(|a| a.first().cloned())
+            .or_else(|| v.get("detail").cloned())
+            .unwrap_or(v);
+
+        let mut d = detail_from_vod(&node, id);
+        // ## 解析不出名字时**不要**用 id 兜底
+        //
+        // 原来这里 `d.name = id`，本意是「别让详情页整页报错」，
+        // 但后果很严重：豆瓣类源的 detailContent 返回空串，
+        // 于是片名变成 `msearch:36449466` 这种原始 id ——
+        // 详情页标题显示一串数字，更致命的是**聚合搜索拿它当关键词**，
+        // 去别的源里搜 "msearch:36449466" 当然一条都搜不到，
+        // 用户看到的就是「其他片源也没找到」。
+        //
+        // 留空更安全：前端会退回到列表里带过来的真实片名。
+        if d.name.is_empty() {
+            d.name = String::new();
+        }
+        Ok(d)
+    }
+
+    async fn play(&self, flag: &str, id: Option<&str>) -> Result<Vec<PlayUrl>> {
+        self.ensure("play", self.caps.play)?;
+        if !self.is_alive() {
+            return Err(self.not_alive());
+        }
+        let v = self
+            .invoke("play", json!({"flag": flag, "id": id.unwrap_or_default()}))
+            .await?;
+        // 诊断：把源返回的原始结构写出来。
+        //
+        // 「所有站点无法播放」时，必须先看清源到底给了什么：
+        //   · 正常直链 → `{url:"https://...m3u8", parse:0}`
+        //   · 需要解析 → `{url:"https://v.qq.com/...", parse:1}`
+        //   · 加密串   → `{url:"E1.Vuv...", parse:9}` 之类
+        // 没有这条日志就只能看到「前端解析接口全失败」，无从判断
+        // 是源给了加密串，还是解析接口不给力。
+        crate::runtime::sidecar::log_line(
+            crate::model::LogLevel::Info,
+            "play",
+            &format!(
+                "源返回 play：parse={:?} ua={} url={}",
+                v.get("parse"),
+                v.get("header").map(|_| "有").unwrap_or("无"),
+                v.get("url")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.chars().take(80).collect::<String>())
+                    .unwrap_or_else(|| format!("{:?}", v).chars().take(80).collect())
+            ),
+        );
+        // SpiderRunner 返回单条播放入口（url + parse + header），包成数组
+        if v.get("url").is_some() {
+            if let Ok(u) = serde_json::from_value::<PlayUrl>(v.clone()) {
+                return Ok(vec![u]);
+            }
+        }
+        let arr = v
+            .get("urls")
+            .and_then(|x| x.as_array().cloned())
+            .or_else(|| v.as_array().cloned())
+            .unwrap_or_default();
+        Ok(arr
+            .into_iter()
+            .filter_map(|x| serde_json::from_value::<PlayUrl>(x).ok())
+            .collect())
+    }
+
+    /// 分类列表。JAR 源翻译成 SpiderRunner 的 `categoryContent`，
+    /// 其它运行时（py/js/drpy）沿用通用 `category` 方法名。
+    ///
+    /// 注意 SpiderRunner 的 `categoryContent` 第 3 个布尔参数（filter）
+    /// 在它内部是**硬编码 true** 的，这里传的 `filter` 只能影响非 JAR 源。
+    async fn category(
+        &self,
+        tid: &str,
+        page: u32,
+        filter: bool,
+        extend: &std::collections::HashMap<String, String>,
+    ) -> Result<Value> {
+        if !self.is_alive() {
+            return Err(self.not_alive());
+        }
+        let ext: Value = serde_json::to_value(extend).unwrap_or_else(|_| json!({}));
+        self.invoke(
+            "category",
+            json!({"tid": tid, "page": page, "filter": filter, "extend": ext}),
+        )
+        .await
+    }
+
+    /// 首页内容（`homeContent`）。
+    ///
+    /// 这是「打开源就能看到什么」的标准接口。很多 JAR 源的 `searchContent`
+    /// 在关键词为空时**直接返回空数组**，但 `homeContent` 有几十条海报——
+    /// 实测 Duboku 81 条、DongPian 88 条。所以点播页首次进入必须走这里
+    /// 而不是用空关键词去 search。
+    ///
+    /// 返回源原始 JSON（`{class:[...], list:[...], filters:{...}}`）。
+    async fn home(&self) -> Result<Value> {
+        if !self.is_alive() {
+            return Err(self.not_alive());
+        }
+        self.invoke("home", json!({})).await
+    }
+
+    async fn ping(&self) -> Result<u64> {
+        if !self.is_alive() {
+            return Err(self.not_alive());
+        }
+        let v: Value = self.sidecar.call("__ping", json!({})).await?;
+        Ok(v.get("uptimeMs").and_then(Value::as_i64).unwrap_or(0) as u64)
+    }
+
+    /// 关掉 sidecar 进程。LRU 淘汰源时调用它归还进程槽位。
+    async fn shutdown(&self) {
+        self.sidecar.kill().await;
+    }
+}
+
+/// 清洗简介里的 HTML。
+///
+/// 很多源的 `vod_content` 带 HTML 标签与实体
+/// （实测「剧圈 • APP」返回 `<p>&nbsp;1994年，春江市...</p>`），
+/// 直接塞进 React 文本节点会把标签原样显示出来，用户看到一坨 `<p>&nbsp;`。
+///
+/// 这里做最保守的处理：去掉标签、还原常见实体、压缩空白。
+/// 不做完整 HTML 解析 —— 简介本来就是纯文本用途，
+/// 保留富文本反而要在前端引入 dangerouslySetInnerHTML（XSS 风险）。
+fn clean_html_text(raw: String) -> String {
+    let mut s = raw;
+    // 换行类标签转成空格（避免整段挤成一坨）
+    for tag in ["</p>", "<br/>", "<br>", "</div>", "</li>"] {
+        s = s.replace(tag, " ");
+    }
+    // 去掉其余所有标签
+    while let Some(lt) = s.find('<') {
+        match s[lt..].find('>') {
+            Some(gt) => s.replace_range(lt..lt + gt + 1, ""),
+            None => break, // 残缺标签，停止
+        }
+    }
+    // 常见实体
+    for (e, c) in [
+        ("&nbsp;", " "),
+        ("&amp;", "&"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+    ] {
+        s = s.replace(e, c);
+    }
+    // 压缩连续空白
+    let mut out = String::with_capacity(s.len());
+    let mut last_space = true;
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        } else {
+            out.push(ch);
+            last_space = false;
+        }
+    }
+    out.trim().to_string()
+}
+
+
+/// 把源返回的详情对象归一化成 `Detail`。
+///
+/// ## 为什么必须归一化
+///
+/// TVBox 源的详情标准字段是 `vod_*` 系列：
+///
+/// ```text
+/// vod_id, vod_name, vod_pic, vod_year, vod_area, vod_remarks,
+/// vod_content, vod_director, vod_actor, vod_play_from, vod_play_url
+/// ```
+///
+/// 而本项目内部的 `Detail` 用的是短名（`name`/`pic`/`episodes`…）。
+/// 之前直接把源 JSON 丢给 `serde_json::from_value::<Detail>`，于是：
+///
+/// - `missing field id` —— 源确实不回 `vod_id`
+/// - 就算补上 id，`name`/`pic` 也全空，详情页一片空白
+///
+/// 所以这里逐个字段做映射，并处理 `vod_play_from`+`vod_play_url`
+/// 这对「线路名 + 剧集列表」的拆分（TVBox 的固定约定）。
+fn detail_from_vod(v: &serde_json::Value, fallback_id: &str) -> Detail {
+    let s = |k: &str| -> Option<String> {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+    };
+
+    // 短名优先（某些源用短名），再回退 TVBox 标准名
+    let pick = |short: &str, long: &str| -> Option<String> { s(short).or_else(|| s(long)) };
+
+    let id = pick("id", "vod_id").unwrap_or_else(|| fallback_id.to_string());
+    let name = pick("name", "vod_name").unwrap_or_default();
+
+    Detail {
+        id,
+        name,
+        pic: pick("pic", "vod_pic"),
+        year: pick("year", "vod_year"),
+        area: pick("area", "vod_area"),
+        cate: pick("cate", "vod_class").or_else(|| s("type_name")),
+        remarks: pick("remarks", "vod_remarks"),
+        content: pick("content", "vod_content")
+            .or_else(|| pick("desc", "vod_blurb"))
+            .map(clean_html_text),
+        director: pick("director", "vod_director"),
+        actors: pick("actors", "vod_actor"),
+        // 剧集有两种来源：
+        // - py/js sidecar 已经归一化成 `episodes: [{name,url}]`
+        // - JAR 源原样给 `vod_play_from` + `vod_play_url`
+        episodes: parse_episode_array(v).unwrap_or_else(|| parse_play_lines(v)),
+    }
+}
+
+/// 解析已经归一化好的 `episodes` 数组。
+///
+/// sidecar（py/js）会把剧集整理成 `[{name,url}]`，字段可能是
+/// `name/url` 或 `title/url`。返回 None 表示没有这个字段，
+/// 交给 `parse_play_lines` 走 TVBox 的 `vod_play_url` 格式。
+fn parse_episode_array(v: &serde_json::Value) -> Option<Vec<crate::model::Episode>> {
+    let arr = v.get("episodes")?.as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for it in arr {
+        let url = it
+            .get("url")
+            .and_then(|x| x.as_str())
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())?;
+        let name = it
+            .get("name")
+            .or_else(|| it.get("title"))
+            .and_then(|x| x.as_str())
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .unwrap_or_else(|| format!("第 {} 集", out.len() + 1));
+        // ## 线路名必须保留
+        //
+        // sidecar 只要给了 `source` / `group`，就说明这是多线路源
+        // （同一个片子在几个站点各有一套集数）。丢掉它，详情页就拿不到
+        // 线路信息，只能把所有集数平铺成一坨 —— 用户看到的就是
+        // 「播放源和选集混在一起」，几百集根本没法用。
+        let source = it
+            .get("source")
+            .or_else(|| it.get("group"))
+            .or_else(|| it.get("from"))
+            .and_then(|x| x.as_str())
+            .map(|x| x.trim().to_string())
+            .unwrap_or_default();
+        out.push(crate::model::Episode { name, url, source });
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// 解析 `vod_play_from` + `vod_play_url` 成剧集列表。
+///
+/// TVBox 的约定：
+///
+/// ```text
+/// vod_play_from = "师兄$$$大师兄$$$量子"
+/// vod_play_url  = "第1集$url1#第2集$url2$$$第1集$url3#...$$$..."
+/// ```
+///
+/// `$$$` 分隔线路、`#` 分隔剧集、`$` 分隔「剧集名与地址」。
+///
+/// ## 保留线路信息，而不是把名字拼进集名
+///
+/// 原来把所有线路平铺，并给每集加「线路名 · 」前缀 ——
+/// 结果 330 集挤在一个网格里，用户既难找第几集，也分不清哪些集属于同一线路。
+///
+/// 现在把线路名放进 `Episode.source`，由前端**按线路分组**：
+/// 先选线路（= 播放源），再看该线路完整的集数。
+fn parse_play_lines(v: &serde_json::Value) -> Vec<crate::model::Episode> {
+    let from = v
+        .get("vod_play_from")
+        .or_else(|| v.get("playFrom"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    let url = v
+        .get("vod_play_url")
+        .or_else(|| v.get("playUrl"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    if url.is_empty() {
+        return Vec::new();
+    }
+
+    let sources: Vec<&str> = from.split("$$$").collect();
+    let multi = sources.len() > 1;
+    // 剧名：不少源的 `vod_play_url` 里，每集的「名字」就是**片名本身**
+    // （实测「多喜一家人」的 15 集全叫「多喜一家人」），
+    // 直接显示会出现一屏同样的按钮，根本分不清第几集。
+    let vod_name = v
+        .get("vod_name")
+        .or_else(|| v.get("name"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut out = Vec::new();
+
+    for (si, group) in url.split("$$$").enumerate() {
+        let source_name = sources.get(si).copied().unwrap_or("").trim().to_string();
+        // 每条线路内部各自从 1 开始编号（不同线路集数独立）
+        let mut ep_no = 0usize;
+        for ep in group.split('#') {
+            let ep = ep.trim();
+            if ep.is_empty() {
+                continue;
+            }
+            let (nm, u) = match ep.split_once('$') {
+                Some((n, u)) => (n.trim(), u.trim()),
+                None => ("", ep),
+            };
+            if u.is_empty() {
+                continue;
+            }
+            ep_no += 1;
+            // ## 集名判定
+            //
+            // 1. 空 → 「第 N 集」
+            // 2. 和片名一样（源偷懒）→ 也是「第 N 集」，否则一屏同名片按钮
+            // 3. 其它 → 用源给的名字（如「第01集」「预告」）
+            let same_as_title = !nm.is_empty() && !vod_name.is_empty() && nm == vod_name;
+            let label = if nm.is_empty() || same_as_title {
+                format!("第 {ep_no} 集")
+            } else {
+                nm.to_string()
+            };
+            out.push(crate::model::Episode {
+                name: label,
+                url: u.to_string(),
+                // 单线路且源没给名字时留空，前端就不会显示多余的分组头
+                source: if multi { source_name.clone() } else { String::new() },
+            });
+        }
+    }
+    out
+}
+
+impl Drop for ProcessRuntime {
+    fn drop(&mut self) {
+        // ## 共享宿主绝不在这里关闭
+        //
+        // JAR 源的 sidecar 是**按 jar 共享**的：一个 JVM 服务几十个站点。
+        // 这个 Drop 一旦跑，就会先 __shutdown 再 kill ——
+        // 等于把其他所有站点共用的 JVM 杀掉。
+        //
+        // 后果实测：进点播页加载一个站点（它的实例随后被 drop），
+        // 共享 JVM 立刻消失，之后**所有站点都加载不出来**，
+        // 搜索也全部失败，日志里连 [home] 都没有。
+        //
+        // 共享宿主的生命周期由 JAR_HOSTS 表管理，随进程结束而结束。
+        if self.host_gate.is_some() {
+            return;
+        }
+        // 非共享（py/js/drpy，一站一进程）：保持原来的优雅退出，
+        // 避免 Java 侧线程池被强杀留下僵尸。
+        let sc = self.sidecar.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = sc.notify("__shutdown").await;
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                sc.kill().await;
+            });
+        }
+    }
+}
+
+/// 从 `ext` 字段里提取 `libs=<路径>`。
+///
+/// TVBox 的 `ext` 本身是给源用的自由文本（常是 JSON 或逗号串），
+/// 因此这里只做「按逗号/&/; 切分后找以 libs= 开头的片段」，不破坏原有 ext。
+fn extract_libs(ext: &str) -> Option<String> {
+    if ext.is_empty() {
+        return None;
+    }
+    for part in ext.split([',', '&', ';', '\n']) {
+        let p = part.trim();
+        if let Some(rest) = p.strip_prefix("libs=") {
+            let v = rest.trim().trim_matches('"');
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 把 jar 的 URL 映射到本地缓存文件路径。
+///
+/// 约定：`runtime/jars/<hash>.jar`，hash 取 URL 的 FNV，保证同一地址稳定命中。
+/// 若不是 http(s)（本来就是本地路径），直接返回该路径。
+/// 由 jar 地址推出本地缓存文件路径（权威实现）。
+///
+/// ## 为什么必须公开
+///
+/// 这是「一个 jar 落在磁盘上叫什么名」的**唯一**真相来源。
+/// `download_jar` 用它决定写哪，`subs_jar_status` 用它决定查哪。
+/// 之前状态查询自己拼了一套 `split(';')` 的算法，与这里的
+/// `spec.jar_url()`（只剥 `;md5;`）不一致 —— 11 个 jar 里 7 个
+/// 算出的文件名不同，于是「重试下载成功了，界面还说没就绪」。
+///
+/// 规则：
+/// - 空串 → None
+/// - 非 http(s) 开头 → 当成已经在本地的路径，原样返回
+/// - http(s) → `runtime/jars/cache/<fnv16(url)>.jar`
+pub fn local_jar_path(url: &str, paths: &SidecarPaths) -> Option<PathBuf> {
+    if url.is_empty() {
+        return None;
+    }
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Some(PathBuf::from(url));
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in url.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    Some(
+        paths
+            .root
+            .join("runtime")
+            .join("jars")
+            // 必须与 JvmPaths::cache_dir 保持一致（jars/cache/），
+            // 否则下载到 cache/ 却去 jars/ 找，永远命中不了。
+            .join("cache")
+            .join(format!("{h:016x}.jar")),
+    )
+}
+
+/// 按 URL 下载 jar 到本地（供「准备 JAR 源」用）。
+pub async fn download_jar(url: &str, paths: &SidecarPaths) -> Result<PathBuf> {
+    // ## 缓存路径用完整 url，HTTP 请求用剥掉 `;md5;` 的 url
+    //
+    // 这两件事必须分开算，否则下载必然失败：
+    // - `local_jar_path(url)` 的入参是 `spec.jar_url()` 的结果，
+    //   也就是「剥过 ;md5; 的地址」。用完整 url 算哈希会得到另一个文件名，
+    //   和 status 查询、和启动时的查找路径都对不上。
+    // - 真正发 HTTP 请求时，`;md5;xxx` 是 TVBox 的校验后缀，
+    //   不属于 URL。带上去请求会 404（服务端把整串当成文件名）。
+    //
+    // 实测：快照里 11 个 jar 有 7 个带 `;md5;`，原来既不剥也没统一，
+    // 于是「重试下载」永远失败或「成功了但界面还说缺」。
+    let clean = url.split_once(";md5;").map(|(u, _)| u).unwrap_or(url);
+    let dst = local_jar_path(clean, paths)
+        .ok_or_else(|| Error::BadParams("jar 地址为空".into()))?;
+    if dst.exists() {
+        return Ok(dst);
+    }
+    if let Some(dir) = dst.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+
+    // 注意：这类 jar 的 URL 常伪装成 .png，必须带 okhttp UA 才放行
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::limited(8))
+        .build()
+        .map_err(|e| Error::Net(e.to_string()))?;
+
+    let resp = client
+        .get(clean)
+        .header("User-Agent", "okhttp/3.12.0")
+        .send()
+        .await
+        .map_err(|e| Error::Net(format!("下载 jar 失败：{e}")))?;
+
+    if !resp.status().is_success() {
+        return Err(Error::Net(format!("下载 jar 返回 HTTP {}", resp.status())));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| Error::Net(format!("读取 jar 失败：{e}")))?;
+
+    // 必须是 ZIP/JAR（magic 50 4B）
+    if bytes.len() < 4 || bytes[0] != 0x50 || bytes[1] != 0x4B {
+        return Err(Error::Net(
+            "下载到的不是 jar 包（magic 不是 PK），可能被网关拦截或地址已失效".into(),
+        ));
+    }
+
+    std::fs::write(&dst, &bytes)?;
+    Ok(dst)
+}
+
+/// 按时长给 health 分级：>4s 视为 Slow，连不上视为 Dead。
+pub fn classify_health(elapsed_ms: u64, ok: bool) -> crate::model::Health {
+    use crate::model::Health;
+    if !ok {
+        Health::Dead
+    } else if elapsed_ms > 4_000 {
+        Health::Slow
+    } else {
+        Health::Ok
+    }
+}
+
+fn build_command(
+    spec: &SourceSpec,
+    paths: &SidecarPaths,
+    _mode: &str,
+    work_dir: &Path,
+) -> Result<(PathBuf, Vec<String>)> {
+    let s = |p: &Path| p.to_string_lossy().to_string();
+    let args = match spec.kind {
+        // js 源与 drpy 共用 Node 宿主，靠 --mode 区分加载器。
+        RuntimeKind::Js => {
+            if !paths.drpy_host.exists() {
+                return Err(Error::Spawn(format!("缺少 Node 宿主：{}", s(&paths.drpy_host))));
+            }
+            (
+                paths.node_exe.clone(),
+                vec![s(&paths.drpy_host), "--mode".into(), "js".into()],
+            )
+        }
+        RuntimeKind::Py => {
+            if !paths.python_host.exists() {
+                return Err(Error::Spawn(format!("缺少 Python 宿主：{}", s(&paths.python_host))));
+            }
+            (paths.python_exe.clone(), vec![s(&paths.python_host)])
+        }
+        RuntimeKind::Drpy => {
+            if !paths.drpy_host.exists() {
+                return Err(Error::Spawn(format!("缺少 drpy 宿主：{}", s(&paths.drpy_host))));
+            }
+            (paths.node_exe.clone(), vec![s(&paths.drpy_host)])
+        }
+        RuntimeKind::Jar => {
+            // 【重要】直接复用 SpiderRunner，而不是走我们自己的 mediahub-host.jar。
+            //
+            // 实测对比：同一份 spider.jar，
+            // - 自研宿主：类能加载（3199 个），但调用返回非 JSON / JSONException
+            // - SpiderRunner：`{"ok":true,"data":"{...真实的豆瓣榜单...}"}`
+            //
+            // 差异在 Android 环境适配（DesktopKeyStoreProvider、BouncyCastle、
+            // HostProxy 预启动、System.out 重定向防污染、实例池）。这些是长期
+            // 踩坑的产物，重写没有意义，因此这里只做协议适配。
+            let jar_local = PathBuf::from(spec.jar_url());
+            let cfg = crate::runtime::runner::RunnerConfig::from_root(
+                &paths.root,
+                &jar_local,
+                &spec.api,
+                &spec.ext,
+            );
+            if !cfg.java.exists() {
+                return Err(Error::Spawn(format!(
+                    "缺少 JRE：{}（JAR 源需要 runtime/jvm/jre）",
+                    cfg.java.display()
+                )));
+            }
+            if !jar_local.exists() {
+                return Err(Error::NotFound(format!(
+                    "JAR 文件不存在：{}",
+                    jar_local.display()
+                )));
+            }
+            let serve_args = cfg.serve_args(work_dir);
+            // 把前几个参数（堆设置）打进日志。
+            // 「Too small maximum heap」这类问题只有看到真实参数才能定位，
+            // 而子进程的 stderr 在 GUI 版里原本是丢掉的。
+            crate::runtime::sidecar::log_line(
+                crate::model::LogLevel::Info,
+                "jvm",
+                &format!("启动参数（前 6 项）：{:?}", &serve_args[..serve_args.len().min(6)]),
+            );
+            (cfg.java.clone(), serve_args)
+        }
+        // Builtin / Cms 不应走到这里（上层已用 is_process() / 专门分支拦掉）。
+        RuntimeKind::Builtin | RuntimeKind::Cms => {
+            return Err(Error::Unsupported(format!(
+                "{} 不是进程外运行时",
+                spec.kind.as_str()
+            )))
+        }
+    };
+    Ok(args)
+}
+
+fn parse_caps(resp: &Value) -> Capabilities {
+    let has = |m: &str| {
+        resp.get("capabilities")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().any(|x| x.as_str() == Some(m)))
+            .unwrap_or(false)
+    };
+    if resp.get("capabilities").is_none() {
+        return Capabilities::default();
+    }
+    Capabilities { search: has("search"), detail: has("detail"), play: has("play") }
+}
+
+/// 源 key 可能含中文或非法路径字符，落盘前统一净化。
+fn sanitize_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for ch in key.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        out.push_str("site");
+    }
+    out
+}
+
+pub fn default_timeout() -> u64 {
+    DEFAULT_TIMEOUT_MS
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+    #[test]
+    fn fnv与python一致() {
+        // 用 Python 算出的已知值校验（见交付说明）
+        let url = "https://aly2.tuchuangyun.top/autoupload/g1b6f/20261129/5kPQ/0X0/11291910.png";
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in url.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+        assert_eq!(format!("{h:016x}"), "f534eb5f962b6d4d", "FNV 必须与 Python 一致");
+    }
+}

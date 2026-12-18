@@ -9,7 +9,9 @@ __pycache__/
 *.pyo
 
 # 运行时二进制与下载缓存（体积过大，不入库；由 scripts 脚本按需下载/构建）
-runtime/
+# 注意：只忽略仓库根目录的 runtime/（JVM/Python/Node 等二进制资产）；
+# src-tauri/src/runtime/ 是 Rust 源码，必须入库，不能一并忽略。
+/runtime/
 sidecars/*/node_modules/
 sidecars/**/target/
 *.exe

@@ -21,6 +21,33 @@ const ERROR_CODES = new Set([
   'UNSUPPORTED', 'TIMEOUT', 'CANCELLED',
 ]);
 
+// ## console 重定向：脚本的任何 console.* 都不许写 stdout
+//
+// stdout 是 NDJSON 协议通道，多一行都会被 Rust 侧当成「非 JSON 行」丢弃并告警；
+// 而 drpy2.min.js 及第三方规则脚本会直接 `console.log(...)`（打源码、
+// 打 request URL、打解析过程），默认 Node 把 log/info/warn 写进 stdout，
+// 把协议流搅乱。这里统一转到 stderr，协议流保持纯净。
+function _writeStderr(parts) {
+  try {
+    process.stderr.write(`[js-console] ${parts.map((p) => _fmt(p)).join(' ')}\n`);
+  } catch {
+    /* stderr 写入失败不致命 */
+  }
+}
+function _fmt(v) {
+  if (typeof v === 'string') return v;
+  if (v instanceof Error) return v?.stack || String(v);
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}
+for (const m of ['log', 'info', 'warn', 'debug']) {
+  console[m] = (...parts) => _writeStderr(parts);
+}
+console.error = (...parts) => _writeStderr(parts);
+
 // ---------------------------------------------------------------------------
 // stdout：唯一写协议的地方
 // ---------------------------------------------------------------------------

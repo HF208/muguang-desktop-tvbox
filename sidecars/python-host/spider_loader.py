@@ -268,10 +268,19 @@ def _decode_body(raw: bytes, encoding: str = "") -> str:
 def _load_remote(api: str, spider: LoadedSpider) -> LoadedSpider:
     """远程 py 源：下载源码到内存模块。极简实现，失败只记日志。"""
     import urllib.request
+    from urllib.parse import quote
+
+    # ## URL 必须先 ASCII 化
+    #
+    # `urllib` 对含中文的 URL（如 `.../236/世界听书.py`）会抛
+    #   UnicodeEncodeError: 'ascii' codec can't encode characters ...
+    # 因为 http.client 要求请求行只能是 ASCII。把非 ASCII 字符百分号转义即可；
+    # 已编码的 `%xx` 与 URL 分隔符要保留（safe 里含 `%`），避免二次转义。
+    req_url = quote(api, safe=":/?#[]@!$&'()*+,;=%")
 
     try:
         req = urllib.request.Request(
-            api,
+            req_url,
             headers={
                 # 源站的常见 UA 白名单要求
                 "User-Agent": "okhttp/3.12.0",
