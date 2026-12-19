@@ -4,7 +4,8 @@
 >
 > 本仓库不在线上存放二进制；安装包请到 [Releases](../../releases) 下载：
 >
-> - `muguang-v0.1.1.7z`（整卷，约 163MB）
+> - **最新版 v0.1.1**：[muguang-v0.1.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.1/muguang-v0.1.1.7z)（整卷，162.5MB）
+>   · MD5 `4FDAA93A47CCACACE3FCEBED58C768C1`
 >
 > **下载步骤**（Windows，需先安装 [7-Zip](https://www.7-zip.org/)）：
 >
@@ -12,8 +13,8 @@
 > 2. 右键 → 7-Zip → 解压到任意目录
 > 3. 双击 `暮光.exe` 即可运行（便携版，无需安装）
 >
-> > 提示：也可以直接右键 `.001` 文件 → 7-Zip → 解压到…，7-Zip 会自动识别后续分卷，
-> > **跳过第 2 步的手动合并**。
+> > 提示：解压后请保持目录结构完整（`runtime/`、`sidecars/`、`dist/` 与 exe 同级），
+> > 否则 JAR / Python / JS 源将无法启动。
 >
 > 压缩包为**空壳包**：不含任何订阅、观看历史与缓存，首次启动会弹出免责声明。
 > 内置豆瓣源，零订阅也能看到首页推荐。播放器（mpv）在首次播放时自动下载，
