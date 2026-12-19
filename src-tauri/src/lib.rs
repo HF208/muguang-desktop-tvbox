@@ -16,6 +16,7 @@ mod commands_download;
 mod config;
 mod danmaku;
 mod douban_fallback;
+mod douban_search;
 mod discover;
 mod error;
 mod history;

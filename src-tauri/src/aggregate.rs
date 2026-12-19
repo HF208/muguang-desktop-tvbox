@@ -338,6 +338,34 @@ async fn search_one(
 ) -> SourceResult {
     let started = Instant::now();
 
+    // ★★ 2026-12-19（用户要求「王二小豆瓣参与聚合搜索」）★★
+    //
+    // 豆瓣类元数据源（王二小 `csp_NewDouBanGuard` / 潇洒 `csp_Douban` /
+    // 摸鱼儿 `csp_PianDan` / 嗷呜 `csp_DoubanAmns`）只实现了首页与分类榜单，
+    // **没有可按关键词搜索的 searchContent**：
+    //   · 真实 NewDouBan 类只有 homeContent/categoryContent（javap 确认），
+    //     反射调 searchContent 返回空字符串；
+    //   · 王二小新 jar 的 wex 壳 JVM 还会在启动后 ~18 秒自行崩溃
+    //     （hs_err 帧 android.text.TextUtils.isEmpty，3 次复现、-Xint 同样），
+    //     之后该 JVM 上的所有站点都失联。
+    //
+    // 因此这里直接走宿主侧豆瓣搜索接口（douban_search::search）产出标准
+    // `msearch:<id>` 条目，不再 acquire 它的 JVM：既让豆瓣条目真正出现在
+    // 聚合结果页，又绕开了会崩溃的壳。条目形态与豆瓣首页一致，前端点开
+    // 这类条目会自动拿片名去其它站点换源。
+    if crate::douban_search::is_douban_meta(&site.key, &site.name) {
+        let items = crate::douban_search::search(&keyword).await;
+        let elapsed = started.elapsed().as_millis() as u64;
+        return SourceResult {
+            site_key: site.key,
+            site_name: site.name,
+            status: if items.is_empty() { "empty" } else { "ok" },
+            items,
+            message: None,
+            elapsed_ms: elapsed,
+        };
+    }
+
     let rt = match pool.acquire(&site.key).await {
         Ok(rt) => rt,
         Err(e) => {
