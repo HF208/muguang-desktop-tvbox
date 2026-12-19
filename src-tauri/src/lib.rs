@@ -13,6 +13,7 @@ mod downloader;
 mod cache;
 mod commands;
 mod commands_download;
+mod commands_pan;
 mod config;
 mod danmaku;
 mod douban_fallback;
@@ -24,6 +25,7 @@ mod live;
 mod localmedia;
 mod log;
 mod model;
+mod pandrive;
 mod player;
 mod runtime;
 mod screenshot;
@@ -602,6 +604,11 @@ pub fn run() {
             commands_download::switch_candidates,
             commands_download::screenshot_capture,
             commands_download::screenshot_open_dir,
+            // 网盘账号：一键登录 + Cookie 自动保存（UC / UC TV / 夸克 / 百度）
+            commands_pan::pan_login,
+            commands_pan::pan_status,
+            commands_pan::pan_logout,
+            commands_pan::pan_sync_files,
             commands_download::subs_jar_status,
             commands_download::subs_jar_fetch,
             commands::discover_feed,

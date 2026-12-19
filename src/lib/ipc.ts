@@ -205,6 +205,45 @@ export const play = (siteKey: string, flag: string) =>
 export const proxyRoute = (url: string, headers?: Record<string, string>) =>
   call<string>('proxy_route', { url, headers: headers ?? {} })
 
+// ───────────────────────── 网盘账号（UC / UC TV / 夸克 / 百度） ─────────────────────────
+
+/** 一个网盘的登录状态 */
+export interface PanStatus {
+  id: string
+  name: string
+  hint: string
+  loginUrl: string
+  loggedIn: boolean
+  /** 保存时刻（Unix 毫秒），未登录为 0 */
+  savedAtMs: number
+  /** Cookie 项数（给 UI 一个「有东西」的反馈，不暴露内容） */
+  cookieLen: number
+}
+
+/**
+ * 查询全部网盘登录状态。
+ *
+ * 只返回「状态」，**不返回 Cookie 内容** —— 凭据只在后端用，
+ * 前端拿到也没用，反而会出现在 DOM/日志里。
+ */
+export const panStatus = () =>
+  call<PanStatus[]>('pan_status')
+
+/**
+ * 一键登录：弹内嵌窗口，用户登完自动保存 Cookie。
+ *
+ * 这个调用会**挂到用户登完为止**（最长 5 分钟），所以超时给足。
+ * 返回保存后的状态。
+ */
+export const panLogin = (id: string) =>
+  call<PanStatus>('pan_login', { id })
+
+/** 退出登录：删账号 + 删 cookie 文件 */
+export const panLogout = (id: string) => call<void>('pan_logout', { id })
+
+/** 重新把已保存的凭据写成 jar 期望的 cookie 文件 */
+export const panSyncFiles = () => call<number>('pan_sync_files')
+
 /**
  * 在**应用窗口内**打开站内播放页（芒果这类取不到直链的官源）。
  *
@@ -965,6 +1004,19 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     case 'proxy_route':
       // 浏览器预览没有后端代理，原样返回地址即可
       return mockResult<unknown>(String(args?.url ?? '')) as Promise<T>
+    case 'pan_status':
+      // 浏览器预览没有内嵌登录窗口，返回四个网盘的「未登录」占位
+      return mockResult<unknown>([
+        { id: 'baidu', name: '百度网盘', hint: '网页登录后自动保存（需桌面版）', loginUrl: 'https://pan.baidu.com/', loggedIn: false, savedAtMs: 0, cookieLen: 0 },
+        { id: 'quark', name: '夸克网盘', hint: '网页登录后自动保存（需桌面版）', loginUrl: 'https://pan.quark.cn/', loggedIn: false, savedAtMs: 0, cookieLen: 0 },
+        { id: 'uc', name: 'UC 网盘', hint: '网页登录后自动保存（需桌面版）', loginUrl: 'https://drive.uc.cn/', loggedIn: false, savedAtMs: 0, cookieLen: 0 },
+        { id: 'uctv', name: 'UC 网盘 TV 版', hint: '网页登录后自动保存（需桌面版）', loginUrl: 'https://drive.uc.cn/tv', loggedIn: false, savedAtMs: 0, cookieLen: 0 },
+      ]) as Promise<T>
+    case 'pan_login':
+      throw new Error('网盘登录需要桌面版（浏览器预览没有内嵌登录窗口）')
+    case 'pan_logout':
+    case 'pan_sync_files':
+      return mockResult<unknown>(undefined) as Promise<T>
     case 'open_in_webview':
       // 浏览器预览就是 WebView 本身，直接开新标签页等效
       window.open(String(args?.url ?? ''), '_blank')

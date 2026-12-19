@@ -36,6 +36,7 @@ import type { ReleaseMirror } from '../lib/ipc'
 import { adfilterGet, adfilterSet, screenshotOpenDir } from '../lib/ipc'
 import type { AppInfo, GpuInfo, LogLine, Site, Weather } from '../lib/types'
 import { errText } from '../lib/types'
+import { PanPanel } from './PanPanel'
 import { emitApp } from '../lib/appEvents'
 import { THEMES, getTheme, setTheme } from '../lib/theme'
 import type { ThemeId } from '../lib/theme'
@@ -52,6 +53,7 @@ interface SettingsProps {
 
 type Section =
   | 'sites'
+  | 'pan'
   | 'player'
   | 'live'
   | 'appearance'
@@ -63,6 +65,9 @@ type Section =
 
 const SECTIONS: { key: Section; label: string }[] = [
   { key: 'sites', label: '站点体检' },
+  // 网盘账号紧跟在站点体检后面：它是「站点播不了」的直接原因之一，
+  // 用户排查时第一个会想到这里。
+  { key: 'pan', label: '网盘' },
   { key: 'player', label: '播放器' },
   { key: 'live', label: '直播网络' },
   // 「界面天气」原来混在一起，现拆成两个独立模块：
@@ -105,6 +110,7 @@ export function SettingsPage({ onBack, toast }: SettingsProps) {
 
         <section className="settings__panel">
           {sec === 'sites' ? <SitesPanel toast={toast} /> : null}
+          {sec === 'pan' ? <PanPanel toast={toast} /> : null}
           {sec === 'player' ? <PlayerPanel toast={toast} /> : null}
           {sec === 'live' ? <LivePanel toast={toast} /> : null}
           {sec === 'appearance' ? <AppearancePanel toast={toast} /> : null}

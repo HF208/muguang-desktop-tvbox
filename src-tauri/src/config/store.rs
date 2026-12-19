@@ -102,15 +102,17 @@ pub struct ConfigStore {
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Prefs {
-    // 目前没有需要持久化的账号类偏好。
+    // ## 网盘账号（UC / UC TV / 夸克 / 百度）
     //
-    // 曾经这里存过哔哩的 `SESSDATA`（为了让官方接口给出会员片完整正片），
-    // 后来确认那是服务端按会员身份下的限制，填了也只在少数情况下生效，
-    // 反而让设置页多出一个容易误导的入口，于是整个功能被移除。
+    // 用户点「一键登录」后，程序开内嵌窗口让用户正常登录，再从 WebView
+    // 的 Cookie 存储里取出登录态（含 HttpOnly 的 BDUSS），存到这里。
     //
-    // 保留这个空结构而不是删掉 `Prefs`：`prefs.json` 还承载着
-    // 「用户偏好独立于订阅」这个约定，将来加别的站点凭据直接加字段即可。
-    // `#[serde(default)]` 保证读到旧文件（含已废弃的 `biliCookie`）也不报错。
+    // 为什么放 prefs 而不是 subs：网盘账号是**用户自己的凭据**，
+    // 与订阅无关 —— 订阅刷新/删除都不该把它冲掉。
+    //
+    // 键是网盘 id（baidu / quark / uc / uctv），值是 `crate::pandrive::PanAccount`。
+    #[serde(default)]
+    pub pan_accounts: crate::pandrive::PanAccounts,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -226,6 +228,53 @@ impl ConfigStore {
     /// 读用户偏好（拷贝一份）。
     pub async fn prefs(&self) -> Prefs {
         self.prefs.read().await.clone()
+    }
+
+    /// 保存一个网盘账号（登录成功后调用），并立即同步成 jar 期望的 cookie 文件。
+    ///
+    /// 返回写入的 cookie 文件路径（没有文件映射时为 None）。
+    ///
+    /// ## 为什么「保存账号」和「写 cookie 文件」必须绑在一起
+    ///
+    /// 只存进 prefs.json 是不够的：`sun.json` 那族源（木偶/快映
+    /// `csp_PanWebShare`、玩偶 `csp_Wogg`）在 `detailContent` 里靠读
+    /// `<tmpdir>/tvbox-ext/TVBox/*.txt` 决定要不要保留网盘线路，
+    /// 读不到就直接把该线路丢掉。所以每次保存都要同步落盘，
+    /// 否则用户会看到「明明登录了，线路还是没了」。
+    pub async fn save_pan_account(
+        &self,
+        account: crate::pandrive::PanAccount,
+    ) -> Result<Option<std::path::PathBuf>> {
+        let path = crate::pandrive::sync_cookie_file(&account);
+        {
+            let mut p = self.prefs.write().await;
+            p.pan_accounts.insert(account.id.clone(), account);
+        }
+        self.persist_prefs().await?;
+        Ok(path)
+    }
+
+    /// 删除一个网盘账号（退出登录），同时删掉对应的 cookie 文件。
+    pub async fn remove_pan_account(&self, id: &str) -> Result<()> {
+        {
+            let mut p = self.prefs.write().await;
+            p.pan_accounts.remove(id);
+        }
+        crate::pandrive::remove_cookie_file(id);
+        self.persist_prefs().await?;
+        Ok(())
+    }
+
+    /// 把 prefs 写回 `prefs.json`（原子写：先写临时文件再 rename）。
+    async fn persist_prefs(&self) -> Result<()> {
+        let snapshot = self.prefs.read().await.clone();
+        let path = self.root.join("prefs.json");
+        let tmp = self.root.join("prefs.json.tmp");
+        let body = serde_json::to_vec_pretty(&snapshot)
+            .map_err(|e| Error::Config(format!("序列化 prefs 失败：{e}")))?;
+        std::fs::write(&tmp, body)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
     }
 
     /// 新增订阅（仅登记，解析由上层触发）。
