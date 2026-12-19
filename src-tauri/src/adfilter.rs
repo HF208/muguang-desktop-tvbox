@@ -127,6 +127,39 @@ static BROKEN_SITES: parking_lot::RwLock<Option<std::collections::HashSet<String
     parking_lot::RwLock::new(None);
 
 
+/// ## 慢源（返回空且很耗时）
+///
+/// 实测潇洒订阅 81 个可搜 JAR 源里，`快映fox` 单次搜索 30~38 秒、`吉里动漫` 38 秒、
+/// `赏月/巴士动漫` 21 秒、`茉莉` 11~14 秒，且**全部返回 0 条**。它们不报错
+/// （所以进不了 BROKEN_SITES），却会长期占着外层并发位、把 JVM WORKERS 线程
+/// 拖满，导致整轮搜索打满 40 秒全局超时、正常源（1~3 秒）反而大面积 pending。
+///
+/// 对策：记录「耗时 > 8 秒且结果为空」的源，**排序时放到最后**（不彻底拉黑 ——
+/// 换个关键词也许有结果）。这样正常源先跑完，用户 2~5 秒就能看到绝大部分结果，
+/// 慢源用剩余预算兜底，不再阻塞首屏。
+static SLOW_EMPTY_SITES: parking_lot::RwLock<Option<std::collections::HashSet<String>>> =
+    parking_lot::RwLock::new(None);
+
+/// 记录一个「慢且空」的源（排序时靠后）。
+pub fn mark_slow(site_key: &str) {
+    let mut g = SLOW_EMPTY_SITES.write();
+    if g.is_none() {
+        *g = Some(std::collections::HashSet::new());
+    }
+    if let Some(s) = g.as_mut() {
+        s.insert(site_key.to_string());
+    }
+}
+
+/// 该源是否已知「慢且空」。
+pub fn is_slow(site_key: &str) -> bool {
+    SLOW_EMPTY_SITES
+        .read()
+        .as_ref()
+        .map(|s| s.contains(site_key))
+        .unwrap_or(false)
+}
+
 /// 记录一个确认坏掉的站点（下一轮搜索起跳过）。
 pub fn mark_broken(site_key: &str) {
     let mut g = BROKEN_SITES.write();

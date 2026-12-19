@@ -174,9 +174,10 @@ where
             || name.contains("片单")
     };
     targets.sort_by(|a, b| {
-        // 元数据源（豆瓣/片单）第一优先
+        // 元数据源（豆瓣/片单）第一优先；已知「慢且空」的源排最后（不阻塞正常源）
         is_meta(b)
             .cmp(&is_meta(a))
+            .then_with(|| crate::adfilter::is_slow(&a.key).cmp(&crate::adfilter::is_slow(&b.key)))
             .then_with(|| health_rank(a).cmp(&health_rank(b)))
             .then_with(|| kind_rank(a).cmp(&kind_rank(b)))
     });
@@ -369,6 +370,13 @@ async fn search_one(
     match res {
         Ok(Ok(items)) => {
             let status = if items.is_empty() { "empty" } else { "ok" };
+            // ★ 2026-12-19：慢且空 → 记入慢源集合，后续搜索排到最后。
+            // 实测这些源（快映fox 30s+、吉里 38s、赏月/巴士 21s、茉莉 11s+）
+            // 返回 0 条却长期占并发位，是「搜索 40 秒还不出结果」的主因。
+            // 阈值取 8 秒：正常源 1~3 秒，留足余量不误伤。
+            if items.is_empty() && elapsed > 8_000 {
+                crate::adfilter::mark_slow(&site.key);
+            }
             SourceResult {
                 site_key: site.key,
                 site_name: site.name,
