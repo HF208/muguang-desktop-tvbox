@@ -232,12 +232,43 @@ where
     // 时看到豆瓣 key 不在 done_keys，又补一条 pending/空结果 —— 界面上豆瓣
     // 明明搜到了，却同时显示「排队未轮到」，看起来像没出。这里补上登记。
     let mut done_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    /**
+     * ## 豆瓣类元数据源只保留**一组**
+     *
+     * 每个订阅都自带豆瓣站（王二小 `Douban`/`Doubanaaaa`、潇洒「豆瓣」、
+     * 摸鱼儿片单、嗷呜豆瓣…）。它们查的是**同一个豆瓣数据**，
+     * 走宿主兜底时更是同一个接口、同一份结果。
+     *
+     * 全放进去的后果：搜索结果页出现 4~5 个豆瓣分组，条目几乎一模一样，
+     * 把真正可播的站点结果挤到下面 —— 用户看到的就是「一堆豆瓣刷屏」。
+     *
+     * 所以第一个有结果的 meta 源胜出，其余标记为 `merged`（已并入），
+     * 既不显示成「排队未轮到」，也不重复占位。
+     */
+    let mut meta_done: Option<String> = None;
     for site in meta {
+        // 已有 meta 源出了结果 → 后续豆瓣/片单一律跳过
+        if meta_done.is_some() {
+            let r = SourceResult {
+                site_key: site.key,
+                site_name: site.name,
+                items: Vec::new(),
+                status: "merged",
+                message: Some("已并入豆瓣结果（同一数据源，不重复显示）".into()),
+                elapsed_ms: 0,
+            };
+            done_keys.insert(r.site_key.clone());
+            collected_meta.push(r);
+            continue;
+        }
         let pool = pool.clone();
         let kw = keyword.clone();
         let r = search_one(pool, site, kw, quick).await;
         if let Some(cb) = &on_result {
             cb(&r);
+        }
+        if !r.items.is_empty() {
+            meta_done = Some(r.site_key.clone());
         }
         done_keys.insert(r.site_key.clone());
         collected_meta.push(r);

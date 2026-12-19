@@ -74,6 +74,41 @@ pub struct ProcessRuntime {
     /// 每次业务调用都要先拿一个许可，避免几十个站点同时压同一个 JVM
     /// （实测会让源抛 StackOverflowError / 大面积超时）。
     host_gate: Option<Arc<tokio::sync::Semaphore>>,
+    /// JAR 源专属：所属共享 JVM 的「最后使用时刻」。
+    ///
+    /// ## 为什么必须在这里刷新（对齐 WinBox）
+    ///
+    /// WinBox 的 `SpiderProcPool.dispatch()` 在**每次请求发出时**就写
+    /// `proc.lastUsed = Date.now()`，收到响应再写一次。
+    ///
+    /// 我们原来只在 `shared_jar_host()`（= `pool.acquire` 时）`touch()`，
+    /// 业务调用（home/detail/play）**从不刷新**。后果很严重：
+    /// 池里缓存了 runtime 之后，`acquire` 走的是「已有实例可复用」快路径、
+    /// 根本不再碰 `shared_jar_host`，于是 `last_used_ms` 停留在**创建时刻**，
+    /// 60 秒后空闲回收照样把**正在使用**的 JVM 杀掉 ——
+    /// 用户表现就是「刚搜完、点进详情就报『源进程已退出』」。
+    host_last_used: Option<Arc<std::sync::atomic::AtomicI64>>,
+    /// 该 JVM **实际绑定**的宿主代理端口（serve 信封里的 `pp`）。0 = 未知。
+    ///
+    /// ## 为什么必须记这个（WinBox 实证，直接决定网盘能不能播）
+    ///
+    /// 启动参数里写死 `-Dtvbox.proxy.port=9978`，但**只有第一个 JVM 能绑上**
+    /// 9978；后起的 JVM 绑定失败会退化到随机临时端口（实测 45336 这种）。
+    ///
+    /// 而网盘源的 `playerContent` 返回的地址是**按配置拼的**：
+    ///
+    /// ```text
+    /// http://127.0.0.1:9978/proxy?do=pan&site=quark&shareId=…&fileId=…
+    /// ```
+    ///
+    /// 如果这次请求其实是由**第二个 JVM**（临时端口）处理的，这个 9978
+    /// 就指向了**另一个 JVM** —— 里面根本没有这次分享的 `shareid`/`BDCLND`
+    /// 会话状态，取流必然失败。表现就是「详情能打开，点播放没反应」。
+    ///
+    /// WinBox 的做法（2026-10-09）是：从信封读 `pp`，把播放地址里的端口
+    /// **改写成这一只 JVM 的实际端口**，保证「谁服务的详情，就由谁供流」。
+    /// 这里照做。
+    proxy_port: Arc<std::sync::atomic::AtomicU32>,
     /// 这个实例是否**成功响应过至少一次**。
     ///
     /// ## 为什么需要
@@ -416,10 +451,14 @@ async fn shared_jar_host(
 ///
 /// 5 分钟是折中：一次连续使用（搜索 → 看详情 → 播放）通常在 5 分钟内，
 /// 中间不会误杀；而闲置 5 分钟后释放，2.7GB 内存能还给系统。
-// ★ 2026-12-19：5 分钟 → 60 秒。用户实测「一直卡」源于 JVM 常驻占内存，
-// 5 分钟才回收太长：一次搜索拉起几个 JVM 后，内存长时间不释放。
-// 60 秒足够覆盖一次连续操作（搜索→详情→播放），闲置就尽快还给系统。
-const IDLE_EVICT_MS: i64 = 60 * 1000;
+// ★ 2026-12-19：5 分钟 → 60 秒是上一轮为「内存不释放」加的，但那一轮
+// 漏了一个致命点：池里缓存的 runtime 走 acquire 快路径、不刷新使用时间，
+// 于是**正在用的 JVM 也会在 60 秒后被回收**，用户点详情直接报
+// 「源进程已退出：管道正在被关闭」。现在 `invoke` 每次业务调用都刷新
+// `last_used_ms`，并且回收时保留最近使用的 KEEP_HOT 个热进程，
+// 所以阈值可以放宽到 3 分钟：既能扛住「搜索 → 看详情 → 回来再搜」的
+// 停顿，又不会让闲置 JVM 长期占内存。
+const IDLE_EVICT_MS: i64 = 3 * 60 * 1000;
 
 /// 关掉空闲超时的共享 JVM，返回关掉的数量。
 ///
@@ -446,16 +485,59 @@ pub async fn sweep_idle_hosts() -> usize {
         return 0;
     }
     let now = now_ms();
-    // 先挑出候选（拿锁时间尽量短）
-    let victims: Vec<String> = {
+
+    /**
+     * ## 保留「热进程」：最近用过的 KEEP_HOT 个 JVM 永不回收
+     *
+     * 这是对齐 WinBox `SpiderProcPool.reclaim()` 的关键修正。
+     *
+     * WinBox 的回收条件是：
+     *
+     * ```js
+     * procs.filter(p => ... && procs.length > 1 && now - p.lastUsed > IDLE_RECLAIM_MS)
+     * // 保留组内最近使用的那一个（并行期的其它进程回收）
+     * ```
+     *
+     * 即「**同 key 只保留 1 个热进程**，只回收并行期产生的冗余」。
+     * 换句话说：唯一那个进程**永远不会因为空闲被杀**。
+     *
+     * 我们原来的实现没有任何保底，`last_used_ms` 一超时就把宿主全杀。
+     * 而池里缓存了 runtime 之后 `acquire` 走「复用」快路径、不再刷新
+     * 使用时间 —— 于是**正在使用的 JVM 也会在 60 秒后被回收**，
+     * 用户表现就是「刚搜完、点进详情就报『源进程已退出：管道正在被关闭』」。
+     *
+     * 现在按「最近使用时间」排序，保留最新的 KEEP_HOT 个（覆盖用户
+     * 常驻的当前订阅 + 刚点开的另一订阅），其余空闲超时的才回收。
+     */
+    const KEEP_HOT: usize = 2;
+
+    // 先挑出候选（拿锁时间尽量短）：只取「空闲超时」的，并按最近使用时间降序
+    let (victims, kept): (Vec<String>, Vec<String>) = {
         let map = jar_hosts().lock().await;
-        map.iter()
+        let mut idle: Vec<(String, i64)> = map
+            .iter()
             .filter(|(_, h)| {
                 now - h.last_used_ms.load(std::sync::atomic::Ordering::Relaxed) > IDLE_EVICT_MS
             })
-            .map(|(k, _)| k.clone())
-            .collect()
+            .map(|(k, h)| {
+                (
+                    k.clone(),
+                    h.last_used_ms.load(std::sync::atomic::Ordering::Relaxed),
+                )
+            })
+            .collect();
+        idle.sort_by(|a, b| b.1.cmp(&a.1)); // 最近用的在前
+        let victims: Vec<String> = idle.iter().skip(KEEP_HOT).map(|(k, _)| k.clone()).collect();
+        let kept: Vec<String> = idle.iter().take(KEEP_HOT).map(|(k, _)| k.clone()).collect();
+        (victims, kept)
     };
+    if !kept.is_empty() {
+        eprintln!(
+            "[pool] 空闲回收：保留 {} 个热 JVM，本轮回收 {} 个",
+            kept.len(),
+            victims.len()
+        );
+    }
 
     let mut n = 0usize;
     for key in victims {
@@ -764,6 +846,7 @@ impl ProcessRuntime {
             None
         };
         let host_gate = host.as_ref().map(|h| h.gate.clone());
+        let host_last_used = host.as_ref().map(|h| h.last_used_ms.clone());
         let sidecar = match host {
             Some(h) => h.sidecar,
             None => {
@@ -844,6 +927,8 @@ impl ProcessRuntime {
             caps,
             timeout_ms,
             host_gate,
+            host_last_used,
+            proxy_port: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             // 握手成功不代表「业务调用已经验证过」：冷启动的解密成本
             // 是在第一次 home/category 时才付的，所以这里从 false 开始。
             warmed: std::sync::atomic::AtomicBool::new(false),
@@ -868,6 +953,13 @@ impl ProcessRuntime {
     /// SpiderRunner 要的是 `{id,className,method,args}`，
     /// 与我们通用协议的 `{id,method,params}` 不同，所以走 `call_flat`。
     async fn invoke(&self, method: &str, params: Value) -> Result<Value> {
+        // ★ 每次业务调用都刷新「共享宿主最后使用时刻」（对齐 WinBox 的
+        //   `dispatch()` 时机）。不刷新的话，池里缓存的 runtime 走
+        //   acquire 快路径、不再 touch，`last_used_ms` 会停在创建时刻，
+        //   60 秒后空闲回收会把**正在使用**的 JVM 杀掉。
+        if let Some(ts) = &self.host_last_used {
+            ts.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+        }
         if self.spec.kind == crate::model::RuntimeKind::Jar {
             let mut p = params;
             // ext 要随每次调用一起传：SpiderRunner 用「类名+ext」当实例池键，
@@ -969,10 +1061,31 @@ impl ProcessRuntime {
                     // 机器直接被拖死。宁可这次失败返回，让用户重试，
                     // 也不要陷入重启风暴。
                     let jar_key = self.spec.jar.clone();
+                    /**
+                     * ## 超时重启的两道保险（对齐 WinBox）
+                     *
+                     * WinBox 的教训原话：「单请求执行超时 **不再 kill 进程**
+                     * —— 进程里可能还有 20+ 个其它源的在途请求，杀掉会把
+                     * 它们一起判失败（用户侧表现为『一两个卡住的源把整轮
+                     * 搜索拖垮』）」。
+                     *
+                     * 所以这里加两道保险：
+                     * 1. 阈值 3 → **6 次**连续超时才怀疑 JVM 被拖坏；
+                     * 2. 只有**当前没有其它在途请求**时才允许重启
+                     *    （`available_permits` 只剩自己那一个许可）。
+                     *    否则宁可这次失败返回，也不能连累同 JVM 上正在跑的
+                     *    其它站点 —— 那才是「搜一批源、结果全崩」的成因。
+                     */
+                    let only_me = self
+                        .host_gate
+                        .as_ref()
+                        .map(|g| g.available_permits() + 1 >= PER_HOST_CONCURRENCY)
+                        .unwrap_or(true);
                     if !cold
                         && !self.has_guard_shell
+                        && only_me
                         && matches!(e, Error::Timeout(_))
-                        && crate::runtime::process::note_host_timeout(&jar_key, 3).await
+                        && crate::runtime::process::note_host_timeout(&jar_key, 6).await
                     {
                         crate::runtime::process::restart_jar_host(&jar_key).await;
                     }
@@ -985,6 +1098,14 @@ impl ProcessRuntime {
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
                     let _ = writeln!(f, "  => {}", raw);
                 }
+            }
+            // ★ 记下这只 JVM **实际**绑定的代理端口（信封 `pp`）。
+            //   多 JVM 并存时 9978 只有第一个能绑上，其余退化随机端口；
+            //   播放地址必须改写成本 JVM 的真实端口，否则会打到别的 JVM
+            //   上（那里没有这次的网盘分享会话）。见 `proxy_port` 字段注释。
+            if let Some(pp) = raw.get("pp").and_then(|x| x.as_u64()) {
+                self.proxy_port
+                    .store(pp as u32, std::sync::atomic::Ordering::Relaxed);
             }
             // 结果回填健康统计：
             // - 成功 → 标记已预热 + 清零连续超时
@@ -1003,10 +1124,17 @@ impl ProcessRuntime {
                 Err(e) => {
                     let is_timeout = matches!(e, Error::Timeout(_));
                     // Guard 壳不因超时重启（理由见上面那段注释）
+                    // 同样加「无其它在途请求」保险，避免连累同 JVM 的其它站点
+                    let only_me = self
+                        .host_gate
+                        .as_ref()
+                        .map(|g| g.available_permits() + 1 >= PER_HOST_CONCURRENCY)
+                        .unwrap_or(true);
                     if !cold
                         && !self.has_guard_shell
                         && is_timeout
-                        && crate::runtime::process::note_host_timeout(&jar_key, 3).await
+                        && only_me
+                        && crate::runtime::process::note_host_timeout(&jar_key, 6).await
                     {
                         // 连续 6 次超时 = JVM 状态已坏（实测连搜 6 次
                         // 会从 304 条衰减到 2 条），重启回干净状态
@@ -1174,20 +1302,42 @@ impl SourceRuntime for ProcessRuntime {
             ),
         );
         // SpiderRunner 返回单条播放入口（url + parse + header），包成数组
+        let mut out: Vec<PlayUrl> = Vec::new();
         if v.get("url").is_some() {
             if let Ok(u) = serde_json::from_value::<PlayUrl>(v.clone()) {
-                return Ok(vec![u]);
+                out.push(u);
             }
         }
-        let arr = v
-            .get("urls")
-            .and_then(|x| x.as_array().cloned())
-            .or_else(|| v.as_array().cloned())
-            .unwrap_or_default();
-        Ok(arr
-            .into_iter()
-            .filter_map(|x| serde_json::from_value::<PlayUrl>(x).ok())
-            .collect())
+        if out.is_empty() {
+            let arr = v
+                .get("urls")
+                .and_then(|x| x.as_array().cloned())
+                .or_else(|| v.as_array().cloned())
+                .unwrap_or_default();
+            out = arr
+                .into_iter()
+                .filter_map(|x| serde_json::from_value::<PlayUrl>(x).ok())
+                .collect();
+        }
+        /**
+         * ## 把播放地址的代理端口改写成**本 JVM 的真实端口**
+         *
+         * 网盘源 `playerContent` 返回 `http://127.0.0.1:9978/proxy?do=pan…`，
+         * 但这个 9978 是**按启动参数拼的**，不等于本 JVM 实际绑定的端口：
+         * 多 JVM 并存时只有第一只能绑上 9978，其余退化随机端口。
+         *
+         * 不改写的后果：播放请求打到**另一个 JVM**，那里没有这次分享的
+         * `shareid`/`BDCLND` 会话 → 取流失败。用户看到「详情能开、播放没反应」。
+         *
+         * 只有「地址确实是本机代理」时才改写，普通 CDN 直链一律不碰。
+         */
+        let pp = self.proxy_port.load(std::sync::atomic::Ordering::Relaxed);
+        if pp != 0 {
+            for u in out.iter_mut() {
+                u.url = rewrite_local_proxy_port(&u.url, pp);
+            }
+        }
+        Ok(out)
     }
 
     /// 分类列表。JAR 源翻译成 SpiderRunner 的 `categoryContent`，
@@ -1239,6 +1389,71 @@ impl SourceRuntime for ProcessRuntime {
     /// 关掉 sidecar 进程。LRU 淘汰源时调用它归还进程槽位。
     async fn shutdown(&self) {
         self.sidecar.kill().await;
+    }
+}
+
+/// 把本机代理地址的端口改写成指定端口。
+///
+/// ## 只处理「源内部代理」这一类
+///
+/// 判据收得很紧：`http://127.0.0.1:<port>/proxy...`。
+/// 其它本机地址（转接服务、用户自建服务、前端自己的 `/s/<token>`）
+/// 一律原样返回 —— 乱改端口会把本来能播的地址弄坏。
+///
+/// 返回改写后的地址；不匹配时返回原地址的拷贝。
+fn rewrite_local_proxy_port(url: &str, port: u32) -> String {
+    for host in ["http://127.0.0.1:", "http://localhost:"] {
+        let Some(rest) = url.strip_prefix(host) else {
+            continue;
+        };
+        let Some((p, tail)) = rest.split_once('/') else {
+            continue;
+        };
+        // 端口必须是数字，否则不是本机代理地址
+        if p.parse::<u32>().is_err() {
+            continue;
+        }
+        // 只改源内部代理路径（`/proxy?do=pan` 等）
+        if !tail.starts_with("proxy") {
+            return url.to_string();
+        }
+        return format!("{host}{port}/{tail}");
+    }
+    url.to_string()
+}
+
+#[cfg(test)]
+mod port_rewrite_tests {
+    use super::rewrite_local_proxy_port;
+
+    #[test]
+    fn 改写网盘代理端口() {
+        let u = "http://127.0.0.1:9978/proxy?do=pan&site=quark&shareId=abc";
+        assert_eq!(
+            rewrite_local_proxy_port(u, 45336),
+            "http://127.0.0.1:45336/proxy?do=pan&site=quark&shareId=abc"
+        );
+    }
+
+    #[test]
+    fn 普通_cdn_直链不动() {
+        let u = "https://cdn.example.com/a/b.m3u8";
+        assert_eq!(rewrite_local_proxy_port(u, 45336), u);
+    }
+
+    #[test]
+    fn 其它本机服务不动() {
+        // 转接服务 / 前端自己的流代理路径，不能乱改
+        let a = "http://127.0.0.1:19000/s/abc123.m3u8";
+        assert_eq!(rewrite_local_proxy_port(a, 45336), a);
+        let b = "http://127.0.0.1:9000/relay/udp";
+        assert_eq!(rewrite_local_proxy_port(b, 45336), b);
+    }
+
+    #[test]
+    fn 端口未变时等价() {
+        let u = "http://127.0.0.1:9978/proxy?do=pan&x=1";
+        assert_eq!(rewrite_local_proxy_port(u, 9978), u);
     }
 }
 
@@ -1423,7 +1638,22 @@ fn parse_play_lines(v: &serde_json::Value) -> Vec<crate::model::Episode> {
     }
 
     let sources: Vec<&str> = from.split("$$$").collect();
-    let multi = sources.len() > 1;
+    /**
+     * ## `multi` 不能只看 `vod_play_from`
+     *
+     * 实测有源给了**多个 `$$$` 分组**（= 多条线路、每套完整集数），
+     * 但 `vod_play_from` 是空的或只有一个空串。原来 `multi` 只判
+     * `sources.len() > 1`，于是：
+     *   · 所有集的 `source` 被填成空串；
+     *   · 前端 `playLines` 按 `source` 分组 → 只得到 1 组；
+     *   · 详情页「播放源」整行不显示，几百集平铺成一坨。
+     *
+     * 用户侧原话就是「没区分播放源和选集，挤在一起」。
+     *
+     * 所以判据改成「from 有多段 **或** url 有多段」，任一成立即视为多线路。
+     */
+    let url_groups = url.split("$$$").count();
+    let multi = sources.len() > 1 || url_groups > 1;
     // 剧名：不少源的 `vod_play_url` 里，每集的「名字」就是**片名本身**
     // （实测「多喜一家人」的 15 集全叫「多喜一家人」），
     // 直接显示会出现一屏同样的按钮，根本分不清第几集。
@@ -1437,7 +1667,12 @@ fn parse_play_lines(v: &serde_json::Value) -> Vec<crate::model::Episode> {
     let mut out = Vec::new();
 
     for (si, group) in url.split("$$$").enumerate() {
-        let source_name = sources.get(si).copied().unwrap_or("").trim().to_string();
+        let mut source_name = sources.get(si).copied().unwrap_or("").trim().to_string();
+        // 线路名缺失但确实有多条线路时，给一个可区分的兜底名，
+        // 否则前端拿到的全是空串，分组又塌回一组。
+        if source_name.is_empty() && multi {
+            source_name = format!("线路 {}", si + 1);
+        }
         // 每条线路内部各自从 1 开始编号（不同线路集数独立）
         let mut ep_no = 0usize;
         for ep in group.split('#') {

@@ -1165,6 +1165,28 @@ fn is_transient_source_error(e: &Error) -> bool {
     if msg.contains("StackOverflowError") {
         return false;
     }
+    /**
+     * ## 进程级瞬时失败也要重试（对齐 WinBox 的回退语义）
+     *
+     * WinBox 的 `PoolResult.ok=false` 只表示「进程/传输层失败」，调用方
+     * **应当回退重试**（`reason: 'exit' | 'stdin' | 'spawn-error'`）。
+     *
+     * 我们原来只把「JVM 内部抛异常」当瞬时错误，而 `Error::ProcessGone`
+     * （`源进程已退出` / `flush stdin 失败：管道正在被关闭`）直接失败返回。
+     * 但这类错误恰恰是**最该重试**的：`pool.acquire` 发现实例不活会自动
+     * 重建 JVM，重试一次几乎必然成功。
+     *
+     * 实测症状：「花卷 / 26370 详情失败：源进程已退出：flush stdin 失败：
+     * 管道正在被关闭。 (os error 232)」—— JVM 刚被回收/崩溃，重建后
+     * 详情完全正常（干净环境下连跑 3 次全 OK，2 条线路）。
+     */
+    if matches!(e, Error::ProcessGone(_)) {
+        return true;
+    }
+    if msg.contains("进程已退出") || msg.contains("管道正在被关闭") || msg.contains("flush stdin")
+    {
+        return true;
+    }
     msg.contains("源内部异常")
         && (msg.contains("ArrayStoreException")
             || msg.contains("NullPointerException")

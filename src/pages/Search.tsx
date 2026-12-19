@@ -134,6 +134,9 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
           return next
         })
       } else {
+        // `merged` = 该豆瓣站已并入另一组豆瓣结果（同一数据源，不重复显示）。
+        // 它不是失败，不该出现在「未出结果的源」列表里。
+        if (g.status === 'merged') return
         setFailed((prev) => {
           if (prev.some((x) => x.siteKey === g.siteKey)) return prev
           return [
@@ -167,13 +170,15 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
       // scope 非空 → 只搜该订阅；空 → 跨全部订阅
       const r = await searchAggregate(k, false, !scope, scope || undefined)
       setGroups(r.groups)
-      setFailed(r.failed)
+      // `merged` 不是失败（已并入另一组豆瓣），过滤掉避免刷屏
+      setFailed(r.failed.filter((f) => f.status !== 'merged'))
       setElapsed(r.elapsedMs)
       // 写回缓存：从详情页返回时原样恢复，不再重搜
       CACHE = {
         keyword: k,
         groups: r.groups,
-        failed: r.failed,
+        // 缓存里也过滤，否则从详情页返回时又把 merged 显示出来
+        failed: r.failed.filter((f) => f.status !== 'merged'),
         elapsed: r.elapsedMs,
         picked: 'all',
         scopeSub: scope,
