@@ -146,6 +146,24 @@ pub async fn convert_dex_to_jar(
     src: &Path,
     logger: &crate::log::Logger,
 ) -> Result<PathBuf> {
+    // ★★ 2026-12-19：转换必须串行化（修「搜索不行」） ★★
+    //
+    // 一次聚合搜索会并发 acquire 同一个 jar 的十几个站点，每个 ProcessRuntime::start
+    // 都会发现「转换缓存不存在」→ 同时起多个 dex2jar 进程写同一个 `.part.jar`，
+    // 完成后各自 rename/删除同一路径：最后留下 22 字节的空 zip，或把已转好的缓存删掉。
+    // 实测 13:29 潇洒订阅搜索：12 路并发转换竞态后，109 个站点共用的
+    // 92a7c29d51ea6182 缓存被破坏，只剩 `...part.jar`（22B 空 zip），
+    // 之后所有 JVM 都无法加载类，搜索只剩豆瓣兜底 8 条。
+    //
+    // 全局异步锁串行化所有转换；拿到锁后函数内会重查缓存（另一个任务可能刚转完），
+    // 所以排队者只需等待一次转换、随后直接命中缓存。
+    static CONVERT_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+        std::sync::OnceLock::new();
+    let _convert_guard = CONVERT_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+
     if !paths.is_ready() {
         return Err(Error::Spawn(format!(
             "JAR 源运行时不完整，缺少：\n  {}",

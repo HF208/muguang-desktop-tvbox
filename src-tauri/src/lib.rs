@@ -328,6 +328,77 @@ pub fn run() {
                     // 但 JAR 可能因为之前「只在点重试时下载」而一直缺失。
                     crate::commands_download::ensure_jars_for_sub(&pool, &logger2).await;
 
+                    // ★★ 2026-12-19：启动后台预转换 DEX→JAR（修「搜索不行」） ★★
+                    //
+                    // dex2jar 转换 1.7MB 的 dex 要 ~27 秒（实测 13:29:35→13:30:02）。
+                    // 订阅在 10:43 自动更新后 jar 变成新的 dex jar（潇洒 109 站共用的
+                    // 92a7c29d51ea6182），用户 13:29 搜索时才首次触发转换：
+                    // 12 路并发互相竞态 → 缓存被毁；即使不竞态，40 秒搜索预算也被转换吃掉。
+                    //
+                    // 所以在窗口显示后、后台把已注册订阅里的 dex jar 提前转好。
+                    // 只跑 dex2jar 子进程、不启动业务 JVM，几乎不占内存；转换本身由
+                    // jarpipe 的全局锁串行化，不会并发抢 CPU。
+                    {
+                        let pool_pc = pool.clone();
+                        let logger_pc = logger2.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let paths = pool_pc.paths().clone();
+                            let jvm_paths =
+                                crate::runtime::jarpipe::JvmPaths::from_root(&paths.root);
+                            let specs = pool_pc.all_specs().await;
+                            let mut seen = std::collections::HashSet::new();
+                            for spec in specs {
+                                if spec.kind != crate::model::RuntimeKind::Jar
+                                    || spec.jar.trim().is_empty()
+                                {
+                                    continue;
+                                }
+                                let url = spec.jar_url().to_string();
+                                let Some(local) =
+                                    crate::runtime::process::local_jar_path(&url, &paths)
+                                else {
+                                    continue;
+                                };
+                                if !local.exists() || !seen.insert(local.clone()) {
+                                    continue;
+                                }
+                                let is_dex = crate::runtime::jarpipe::is_dex_jar(&local)
+                                    .unwrap_or(false);
+                                if !is_dex {
+                                    continue;
+                                }
+                                let t0 = std::time::Instant::now();
+                                logger_pc.info(
+                                    "jar",
+                                    &format!("后台预转换 {}", local.display()),
+                                );
+                                match crate::runtime::jarpipe::convert_dex_to_jar(
+                                    &jvm_paths,
+                                    &local,
+                                    &logger_pc,
+                                )
+                                .await
+                                {
+                                    Ok(p) => logger_pc.info(
+                                        "jar",
+                                        &format!(
+                                            "后台预转换完成（{:.1}s）：{}",
+                                            t0.elapsed().as_secs_f64(),
+                                            p.display()
+                                        ),
+                                    ),
+                                    Err(e) => logger_pc.warn(
+                                        "jar",
+                                        &format!("后台预转换失败：{e}"),
+                                    ),
+                                }
+                                // 让出：避免连续重活挤占前端渲染
+                                tokio::time::sleep(std::time::Duration::from_millis(300))
+                                    .await;
+                            }
+                        });
+                    }
+
                     // ## 后台预热当前订阅的可搜站点
                     //
                     // 之前只 acquire 一个站点，那只拉起 JVM + 加载一个蜘蛛类。
