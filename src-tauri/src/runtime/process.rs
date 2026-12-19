@@ -333,7 +333,10 @@ async fn shared_jar_host(
 ///
 /// 5 分钟是折中：一次连续使用（搜索 → 看详情 → 播放）通常在 5 分钟内，
 /// 中间不会误杀；而闲置 5 分钟后释放，2.7GB 内存能还给系统。
-const IDLE_EVICT_MS: i64 = 5 * 60 * 1000;
+// ★ 2026-12-19：5 分钟 → 60 秒。用户实测「一直卡」源于 JVM 常驻占内存，
+// 5 分钟才回收太长：一次搜索拉起几个 JVM 后，内存长时间不释放。
+// 60 秒足够覆盖一次连续操作（搜索→详情→播放），闲置就尽快还给系统。
+const IDLE_EVICT_MS: i64 = 60 * 1000;
 
 /// 关掉空闲超时的共享 JVM，返回关掉的数量。
 ///
@@ -395,7 +398,9 @@ pub async fn sweep_idle_hosts() -> usize {
 pub fn spawn_idle_reaper() {
     tauri::async_runtime::spawn(async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            // ★ 2026-12-19：扫描间隔 60s → 20s，配合 60s 空闲阈值尽快回收 JVM，
+            // 避免几个常驻 JVM 长期占着 1~2GB 内存让整机换页卡顿。
+            tokio::time::sleep(std::time::Duration::from_secs(20)).await;
             let n = sweep_idle_hosts().await;
             if n > 0 {
                 // 只在真的回收了才打日志，避免每分钟刷屏

@@ -226,6 +226,11 @@ where
     let (meta, rest): (Vec<Site>, Vec<Site>) = targets.into_iter().partition(|s| is_meta(s));
 
     let mut collected_meta: Vec<SourceResult> = Vec::new();
+    // ★★ 2026-12-19（「豆瓣出不来」真因）：meta 源跑完必须记进 done_keys ★★
+    // 原实现只 push 到 collected_meta，没记 key。末尾「补 pending」遍历 all_targets
+    // 时看到豆瓣 key 不在 done_keys，又补一条 pending/空结果 —— 界面上豆瓣
+    // 明明搜到了，却同时显示「排队未轮到」，看起来像没出。这里补上登记。
+    let mut done_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
     for site in meta {
         let pool = pool.clone();
         let kw = keyword.clone();
@@ -233,6 +238,7 @@ where
         if let Some(cb) = &on_result {
             cb(&r);
         }
+        done_keys.insert(r.site_key.clone());
         collected_meta.push(r);
     }
 
@@ -248,8 +254,7 @@ where
 
     let mut collected: Vec<SourceResult> = collected_meta;
     let deadline = std::time::Duration::from_millis(GLOBAL_TIMEOUT_MS);
-    // 已完成的源 key，用于最后算出「还没轮到就超时」的那些
-    let mut done_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // done_keys 已在 meta 段声明并登记了 meta 源；这里不再重复声明。
 
     loop {
         let remaining = deadline.saturating_sub(started.elapsed());
@@ -335,12 +340,17 @@ async fn search_one(
     let rt = match pool.acquire(&site.key).await {
         Ok(rt) => rt,
         Err(e) => {
+            // 同样：JAR 缺失/损坏是永久错误，拉黑避免每轮搜索重复报错刷屏。
+            let msg = format!("{e}");
+            if msg.contains("JAR 尚未下载到本地") || msg.contains("JAR 文件不存在") {
+                crate::adfilter::mark_broken(&site.key);
+            }
             return SourceResult {
                 site_key: site.key,
                 site_name: site.name,
                 items: Vec::new(),
                 status: "error",
-                message: Some(format!("{e}")),
+                message: Some(msg),
                 elapsed_ms: started.elapsed().as_millis() as u64,
             }
         }
@@ -378,7 +388,14 @@ async fn search_one(
             //
             // 记进黑名单后，本会话后续搜索直接跳过它们。
             let msg = format!("{e}");
-            if msg.contains("StackOverflowError") {
+            // ★ 2026-12-19：把「JAR 尚未下载到本地 / 文件不存在」也拉黑。
+            // 这类源（如藤原订阅里 35 个共享一个已 404 的 jar）每次搜索都会
+            // 立刻报错并刷屏，白占 target 名额与日志，且永远不会自愈
+            // （jar 要用户重新下载/换订阅才可能有）。拉黑后本会话直接跳过。
+            if msg.contains("StackOverflowError")
+                || msg.contains("JAR 尚未下载到本地")
+                || msg.contains("JAR 文件不存在")
+            {
                 crate::adfilter::mark_broken(&site.key);
             }
             SourceResult {

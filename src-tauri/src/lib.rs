@@ -396,7 +396,17 @@ pub fn run() {
                     if warm_keys.len() > WARM_LIMIT {
                         warm_keys.truncate(WARM_LIMIT);
                     }
-                    if !warm_keys.is_empty() {
+                    // ★★ 2026-12-19：启动后台预热**默认关闭** ★★
+                    // 用户实测「打开就一直卡、卡得不能动」。根因是这里启动时
+                    // 串行 acquire 8 个 JAR 站点，每个 __warm__ 最长 30 秒，
+                    // 期间连续拉起 JVM（每个常驻 300~600MB），把内存和 CPU 吃满，
+                    // WebView 主线程拿不到资源 → 整机卡顿。
+                    // 预热本来只是「首搜快几秒」的顺手优化，代价却远大于收益；
+                    // 真用到时按需启动即可。需要时可用环境变量显式打开。
+                    let warm_enabled = std::env::var("MUGUANG_BOOT_WARM")
+                        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        .unwrap_or(false);
+                    if warm_enabled && !warm_keys.is_empty() {
                         logger2.info(
                             "boot",
                             &format!("后台预热 {} 个 JAR 站点（并发 1，限量）", warm_keys.len()),
