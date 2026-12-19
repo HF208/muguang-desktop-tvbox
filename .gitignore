@@ -45,3 +45,10 @@ Thumbs.db
 # 临时产物
 *.tmp
 *.bak
+
+# 发行包不入库：改为发布到 GitHub Releases（整卷 7z）
+/releases/
+/*.7z
+/*.7z.*
+build-shell/
+
