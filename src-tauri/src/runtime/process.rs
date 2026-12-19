@@ -191,6 +191,89 @@ fn jar_hosts() -> &'static tokio::sync::Mutex<std::collections::HashMap<String, 
     JAR_HOSTS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+/// 正在播放的网盘流计数（>0 时禁止空闲回收 JVM）。
+///
+/// ## 为什么需要它
+///
+/// 网盘类源（`PanWebShare` / `PanWebShareHJ` / `AmsPan` 等）的
+/// `playerContent` 返回的是**源 JVM 内部自建代理**的地址：
+///
+/// ```text
+/// http://127.0.0.1:9978/proxy?do=pan&site=quark&shareId=…&fileId=…
+/// ```
+///
+/// 播放期间播放器只跟这个 9978 端口打交道，**不会再有业务调用打到源**，
+/// 于是共享 JVM 的 `last_used_ms` 不再刷新。而空闲回收阈值是 60 秒
+/// （见 `IDLE_EVICT_MS`），一集剧动辄几十分钟 —— JVM 会在播放中途被回收，
+/// 代理端口随之消失，表现为「看一会儿突然卡死/断流」。
+///
+/// 所以这里维护一个「有网盘流在播」的计数：>0 时 `sweep_idle_hosts`
+/// 直接不做任何回收。流结束、或超过安全上限（`PIN_TIMEOUT_MS`，
+/// 防止异常路径忘记释放导致 JVM 永远不回收）后自动归零。
+static PAN_STREAM_PINS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// 单个网盘流占用的最长保护时间。
+///
+/// 超过它就强制不再计数 —— 否则一旦前端异常退出（崩溃、强杀、切页
+/// 没走清理），计数永远不归零，JVM 再也不会被回收，又回到
+/// 「装上以后很卡」的老问题。
+const PIN_TIMEOUT_MS: i64 = 4 * 60 * 60 * 1000;
+
+/// 记录最近一次「网盘流保活」的时刻，用于自愈式清零。
+static PAN_PIN_LAST_MS: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(0);
+
+/// 开始一个网盘流播放：期间禁止空闲回收。
+pub fn pin_pan_stream() {
+    PAN_PIN_LAST_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+    PAN_STREAM_PINS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 结束一个网盘流播放。
+pub fn unpin_pan_stream() {
+    // 饱和减：前端可能重复释放，不能减成负数
+    let _ = PAN_STREAM_PINS.fetch_update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |n| Some(n.saturating_sub(1)),
+    );
+    // ★ 故意**不**清时间戳：保护窗口是「最后一次网盘请求后 5 分钟」。
+    //   若在这里清掉，播放器两个 Range 之间的空隙就会立刻解保护，
+    //   空闲回收照样会把 JVM 收走。真正的解除靠 PAN_GRACE_MS 自然过期。
+}
+
+/// 网盘流「静默多久后视为已结束」。
+///
+/// ## 为什么不用「计数归零」判定
+///
+/// 播放器对一个大文件会发**大量短命的 Range 请求**（拖动、预读、
+/// 分段）。用「有请求在飞」的计数判定，两个请求之间的空隙计数就是 0，
+/// 而空闲回收每 20 秒扫一次 —— 恰好落在空隙里就会把 JVM 回收掉，
+/// 下一次 Range 直接 500。实测这种「看几分钟断一次」最让人抓狂。
+///
+/// 改成时间窗：每次网盘请求刷新时间戳，**最后一次请求后 5 分钟内
+/// 都不回收**。暂停、缓冲、拖动停顿都覆盖得住；真正不看了，
+/// 5 分钟后自然回到空闲回收流程。
+const PAN_GRACE_MS: i64 = 5 * 60 * 1000;
+
+/// 当前是否有网盘流在播（时间窗判定，含超时自愈）。
+fn pan_stream_pinned() -> bool {
+    let last = PAN_PIN_LAST_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if last == 0 {
+        return false;
+    }
+    let idle = now_ms() - last;
+    if idle > PIN_TIMEOUT_MS {
+        // 保护超时：强制清零，避免异常路径把 JVM 永久钉住
+        PAN_STREAM_PINS.store(0, std::sync::atomic::Ordering::Relaxed);
+        PAN_PIN_LAST_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+        return false;
+    }
+    // 计数只在诊断上有意义；保护窗口看时间戳
+    idle <= PAN_GRACE_MS
+}
+
 /// 全局同时在跑的 JVM 数量上限。
 ///
 /// ## 为什么必须有这个上限
@@ -356,6 +439,12 @@ const IDLE_EVICT_MS: i64 = 60 * 1000;
 /// 关掉后下次用到会重新拉起（`shared_jar_host` 里已有
 /// `is_alive()` 检查 + 重建逻辑）。
 pub async fn sweep_idle_hosts() -> usize {
+    // ★ 有网盘流在播时**一律不回收**：播放器只连源 JVM 的 9978 代理，
+    //   不会再产生业务调用，last_used_ms 不会刷新。若照常按 60 秒空闲
+    //   回收，JVM 会在播放中途消失 → 断流/卡死。见 PAN_STREAM_PINS 注释。
+    if pan_stream_pinned() {
+        return 0;
+    }
     let now = now_ms();
     // 先挑出候选（拿锁时间尽量短）
     let victims: Vec<String> = {
@@ -1007,9 +1096,62 @@ impl SourceRuntime for ProcessRuntime {
         if !self.is_alive() {
             return Err(self.not_alive());
         }
-        let v = self
-            .invoke("play", json!({"flag": flag, "id": id.unwrap_or_default()}))
-            .await?;
+        /**
+         * ## 网盘源的 play 必须串行
+         *
+         * 实测（潇洒「木偶 • 4K」`csp_PanWebShare` 播《新聊斋》）：
+         * 8 个并发 `playerContent` 里有 **4 个返回 `url=null`**，
+         * 而同一批请求串行发就全部成功。
+         *
+         * 原因在源侧：网盘分享解析用**进程内的 session/cookie**（百度
+         * `BDCLND` 提取码、夸克 `stoken`、UC 分享 token），多个分享
+         * 并发解析会互相覆盖，源就返回 `{"errno":2,"show_msg":"啊哦，链接出错了"}`。
+         *
+         * 而应用在点播放时会**同时试多条线路/多集**（百度无限/夸克无限/
+         * UC无限…），正好把这个坑踩满，表现为「点了没反应/解析失败」。
+         *
+         * 所以对网盘类站点把 play 串行化：全局一把锁（这些源本来就要走
+         * 网络解析，串行不损失体验），并在返回空 url 时**重试一次** ——
+         * 第一次失败往往只是撞上了前一个请求的残留状态。
+         */
+        let is_pan_source = {
+            let api = self.spec.api.to_ascii_lowercase();
+            let ext = self.spec.ext.to_ascii_lowercase();
+            api.contains("panwebshare")
+                || api.contains("panweb")
+                || api.contains("aipan")
+                || api.contains("kkpan")
+                || api.contains("pan")
+                || ext.contains("pan.quark")
+                || ext.contains("pan.baidu")
+                || ext.contains("drive.uc")
+        };
+
+        let v = if is_pan_source {
+            static PAN_PLAY_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+                std::sync::OnceLock::new();
+            let lock = PAN_PLAY_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+            let _guard = lock.lock().await;
+            let mut attempt = self
+                .invoke("play", json!({"flag": flag, "id": id.unwrap_or_default()}))
+                .await?;
+            if attempt.get("url").and_then(|x| x.as_str()).unwrap_or("").is_empty() {
+                // 留一点时间让源内部 session 落定，再试一次
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                if let Ok(retry) = self
+                    .invoke("play", json!({"flag": flag, "id": id.unwrap_or_default()}))
+                    .await
+                {
+                    if !retry.get("url").and_then(|x| x.as_str()).unwrap_or("").is_empty() {
+                        attempt = retry;
+                    }
+                }
+            }
+            attempt
+        } else {
+            self.invoke("play", json!({"flag": flag, "id": id.unwrap_or_default()}))
+                .await?
+        };
         // 诊断：把源返回的原始结构写出来。
         //
         // 「所有站点无法播放」时，必须先看清源到底给了什么：

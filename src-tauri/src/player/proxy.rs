@@ -98,8 +98,28 @@ pub struct StreamProxy {
 
 impl StreamProxy {
     pub fn new(http: Arc<reqwest::Client>) -> Arc<Self> {
+        // ★ 流代理**不能**继承全局 client 的 30 秒总超时。
+        //
+        // 全局 client（lib.rs）设了 `.timeout(30s)`：那是给「一次性请求」
+        // （订阅拉取、接口调用、海报下载）用的。而这里要转发的是**整部片子**
+        // ——网盘直链 4GB，按 2MB/s 也要半小时。沿用 30 秒总超时会在大约
+        // 30 秒时把连接掐掉，表现为「看着好好的突然断流/卡死」，而且日志里
+        // 只会看到一次 source 读失败，很难联想到超时。
+        //
+        // 这里单独建一个「无总超时、只保留连接超时」的 client：
+        // - 连接超时 10 秒：真连不上要尽快失败，不能让播放器干等；
+        // - 不做整体 timeout：流式响应本身会持续很久，由调用方按需断开。
+        let stream_http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .user_agent("Muguang/1.0")
+            // 与全局 client 保持一致：TVBox 源里大量自签名证书
+            .danger_accept_invalid_certs(true)
+            .build()
+            .map(|c| Arc::new(c))
+            .unwrap_or(http);
+
         Arc::new(StreamProxy {
-            http,
+            http: stream_http,
             routes: Arc::new(RwLock::new(HashMap::new())),
             port: Arc::new(RwLock::new(None)),
             counter: AtomicU64::new(1),
@@ -423,9 +443,52 @@ async fn serve_one(
     // `Accept: */*` 比浏览器的段请求头更不容易被 CDN 误判
     req = req.header("Accept", "*/*");
 
+    /**
+     * ## 网盘流：播放期间钉住源 JVM
+     *
+     * `route.url` 指向源 JVM 内部代理（`/proxy?do=pan` 等）时，
+     * 播放器只会反复请求**我们**（宿主代理），源 JVM 那边再无业务调用。
+     * 若不钉住，共享 JVM 会按 60 秒空闲被回收，`9978` 代理随之消失，
+     * 播放中途直接断流。这里在转发前后成对 pin/unpin。
+     *
+     * 判据用 `do=pan` / `do=ali` / `do=uc` 等源代理特征 —— 普通 CDN 直链
+     * 不需要（它们不依赖 JVM 存活）。
+     */
+    let is_pan_relay = {
+        let u = route.url.to_ascii_lowercase();
+        u.contains("/proxy?do=pan")
+            || u.contains("/proxy?do=ali")
+            || u.contains("/proxy?do=uc")
+            || u.contains("/proxy?do=quark")
+            || u.contains("/proxy?do=baidu")
+            || u.contains("/proxy?do=drive")
+    };
+    /**
+     * 用 RAII guard 保证成对释放。
+     *
+     * 这个函数在建立响应之后有 4 处提前 `return Ok(())`（整段读入后
+     * 改写 m3u8/MPD、小体积嗅探等分支），逐一补 unpin 极易漏掉；
+     * 一旦漏了，pin 计数永不归零，JVM 只能靠 4 小时超时自愈 ——
+     * 「看了个网盘片，之后 JVM 再也不回收」正是这么来的。
+     */
+    struct PanPin(bool);
+    impl Drop for PanPin {
+        fn drop(&mut self) {
+            if self.0 {
+                crate::runtime::process::unpin_pan_stream();
+            }
+        }
+    }
+    if is_pan_relay {
+        crate::runtime::process::pin_pan_stream();
+    }
+    let _pan_pin = PanPin(is_pan_relay);
+
     let resp = match req.send().await {
         Ok(r) => r,
-        Err(e) => return write_error(&mut stream, &format!("流代理取源失败：{e}")).await,
+        Err(e) => {
+            return write_error(&mut stream, &format!("流代理取源失败：{e}")).await;
+        }
     };
 
     let status = resp.status();

@@ -50,7 +50,41 @@ import './VideoEngine.css'
  */
 async function resolvePlayable(url: string, headers?: Record<string, string>): Promise<string> {
   if (!headers || Object.keys(headers).length === 0) return url
-  if (url.startsWith('http://127.0.0.1:')) return url
+
+  /**
+   * ## 源内部代理（`/proxy?do=pan` 等）必须**也**走宿主代理
+   *
+   * 网盘类源（`PanWebShare` / `PanWebShareHJ` / `AmsPan` 等）的
+   * `playerContent` 返回的不是真实文件地址，而是**源自己在 JVM 里起的
+   * HTTP 代理**：
+   *
+   * ```text
+   * http://127.0.0.1:9978/proxy?do=pan&type=2&site=quark&shareId=…&fileId=…&fileToken=…
+   * header = { "Cookie": "…", "Referer": "…", "User-Agent": "…" }
+   * ```
+   *
+   * 那个 `9978` 端口**只在源 JVM 存活期间有效**，而且取流时源会校验
+   * `header` 里的 Cookie/Referer —— 浏览器直接 `<video src>` 请求既发不出
+   * 自定义 Cookie，也拿不到分片 Range 语义，表现就是「点播放没反应/黑屏」。
+   *
+   * 原来这里遇到 `127.0.0.1:` 一律原样返回（避免把普通本机地址多套一层）。
+   * 但网盘代理恰恰**需要**宿主补头，所以改成：
+   * - 带 headers 的本机地址 → 交给宿主代理（由后端补 Cookie/Referer/UA）；
+   * - 不带 headers → 上面第一行已直接返回，行为不变。
+   *
+   * 注意排除宿主自己的代理端口，避免「代理套代理」自环。
+   */
+  if (url.startsWith('http://127.0.0.1:') || url.startsWith('http://localhost:')) {
+    /**
+     * 宿主自己的代理地址形如 `http://127.0.0.1:<宿主端口>/s/<token>`，
+     * 判据用路径前缀 `/s/` 足够可靠（源内部代理走的是 `/proxy?do=…`），
+     * 这样不必在前端维护「宿主端口」状态，也不会和源端口混淆。
+     */
+    const isOurProxy = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/s\//.test(url)
+    if (isOurProxy) return url
+    return proxyRoute(url, headers).catch(() => url)
+  }
+
   /**
    * ## 有些 CDN **加了 Referer 反而 403**
    *
