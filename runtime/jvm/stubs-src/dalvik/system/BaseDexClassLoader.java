@@ -153,18 +153,29 @@ public class BaseDexClassLoader extends ClassLoader {
      * 症状：首页/详情都正常，一点播放就
      * `NoSuchMethodError: 'java.lang.String com.github.catvod.spider.Proxy.getProxyUrlDo(String)'`。
      *
-     * 这里只对 `com.github.catvod.spider.` 前缀改成子优先（先在本 dex 产物里找，
-     * 找不到再回退父 —— 于是只存在于壳里的 `Init`/`InitOrigin` 仍能正常回退）。
-     * 其它包（jdk / okhttp / gson / android stub）一律维持父优先，行为不变。
+     * ★★ 2026-12-19 回归修正：只对**明确的空壳类**子优先，绝不能扩大到整个 spider 包 ★★
+     * 第一版把 `com.github.catvod.spider.` 整个前缀都改子优先，结果 Guard 壳
+     * （王二小/饭太硬）依赖父加载器 real jar 里的 `merge.*` 实现，被 dex 产物里的
+     * 旧版 merge 顶掉 → `NoSuchMethodError: merge.q0.a.k(String)` 大面积回归。
+     * 所以这里改为**精确白名单**：仅 Proxy / Danmaku 这两个「父里是空壳、子里有完整实现」的类。
+     *
+     * 其它所有类（含 merge.*、Init、InitOrigin、jdk / okhttp / gson / android stub）
+     * 一律维持父优先，行为与改造前完全一致。
      */
     private static final class ChildFirstLoader extends URLClassLoader {
         ChildFirstLoader(URL[] urls, ClassLoader parent) {
             super(urls, parent);
         }
 
+        /** 仅这两个类需要子优先（父=壳 jar 空壳，子=解密 dex 完整实现）。 */
+        private static boolean childFirst(String name) {
+            return "com.github.catvod.spider.Proxy".equals(name)
+                || "com.github.catvod.spider.Danmaku".equals(name);
+        }
+
         @Override
         protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-            if (name != null && name.startsWith("com.github.catvod.spider.")) {
+            if (childFirst(name)) {
                 synchronized (getClassLoadingLock(name)) {
                     Class<?> c = findLoadedClass(name);
                     if (c == null) {
@@ -567,13 +578,14 @@ public class BaseDexClassLoader extends ClassLoader {
      *   首页正常、详情正常（都不碰 Proxy），一点播放就
      *   `NoSuchMethodError: 'java.lang.String com.github.catvod.spider.Proxy.getProxyUrlDo(String)'`。
      *
-     * 所以 spider 包内改成子优先：先在本加载器（解密 dex 产物）里找，找不到再回退父。
-     * 只对 `com.github.catvod.spider.` 前缀生效 —— 其余类（jdk / 三方库 / android stub）
-     * 保持父优先，避免 dex 产物里可能夹带的其他同名库被误用。
+     * 只对 Proxy / Danmaku 这两个明确的空壳类子优先（白名单见 ChildFirstLoader.childFirst）。
+     * ★ 必须是精确白名单，不能扩大到整个 spider 包：Guard 壳依赖父 real jar 里的
+     *   `merge.*`，一旦子优先就会用 dex 里的旧版 merge 顶掉 → `merge.q0.a.k` NoSuchMethodError。
+     * 其余所有类维持父优先，行为与改造前一致。
      */
     @Override
     public Class<?> loadClass(String name) throws ClassNotFoundException {
-        if (name != null && name.startsWith("com.github.catvod.spider.")) {
+        if (ChildFirstLoader.childFirst(name)) {
             Class<?> own = findLoadedClass(name);
             if (own != null) return own;
             try {
