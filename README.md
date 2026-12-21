@@ -5,7 +5,7 @@
 > 本仓库不在线上存放二进制；安装包请到 [Releases](../../releases) 下载：
 >
 > - **最新版 v0.1.2**：[muguang-v0.1.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z)（整卷，174.5MB）
->   · MD5 `FB463F92888E1332C3E5E76E558D6294`
+>   · MD5 `1FA077B3C4E2ED4FFE763E40362045F9`
 > - v0.1.1（旧版）：[muguang-v0.1.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.1/muguang-v0.1.1.7z)（整卷，162.5MB）
 >   · MD5 `4FDAA93A47CCACACE3FCEBED58C768C1`
 >
@@ -45,8 +45,12 @@ Windows 10/11 桌面影音聚合中心。**Tauri 2 + Rust 内核 + WebView2 大�
    dex2jar 对个别 dex 会固定写出非法 class（常量池里重复的 tag 字节），
    引用它的 XBPQ 系站点（🎀港城影视等）整站详情失败。
    DEX→JAR 转换后新增常量池校验与自动修复，启动时日志可见修复计数。
+4. **修复「关于」页系统版本乱码**
+   原先用 `cmd /c ver` 取 Windows 版本，中文系统下其输出为 GBK，
+   按 UTF-8 解码后「版本」二字显示为 ``。改为直接读注册表
+   （`CurrentBuildNumber` + `UBR`），输出纯 ASCII 的 `10.0.22000.2538` 式完整版本号。
 
-> 同期改进：新增 13 个回归测试（共 182 项通过）；`runtime/README.md` 记录
+> 同期改进：新增 17 个回归测试（共 186 项通过）；`runtime/README.md` 记录
 > JRE 必须包含的模块清单与字符集事故说明。
 
 ### 2026/12/19 · v0.1.1
