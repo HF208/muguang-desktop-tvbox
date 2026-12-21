@@ -208,6 +208,23 @@ pub fn cookie_dir() -> std::path::PathBuf {
 /// 返回写入的路径；网盘没有对应文件映射时返回 None（不报错 ——
 /// 那只说明这个网盘不靠文件传凭据，例如纯 ext 注入型的源）。
 pub fn sync_cookie_file(account: &PanAccount) -> Option<std::path::PathBuf> {
+    sync_cookie_file_in(account, &cookie_dir())
+}
+
+/// 与 [`sync_cookie_file`] 相同，但**显式指定目录**。
+///
+/// ## 为什么要拆出这个版本（测试隔离）
+///
+/// `sync_cookie_file` 用的是全局 `cookie_dir()`（即 `<tmpdir>/tvbox-ext/TVBox`），
+/// 那是**用户真实凭据**所在处。单元测试若直接调它，会把测试用假 cookie
+/// 写进真文件 —— 实测发生过：一条测试把用户 1669 字符的夸克凭据
+/// 覆盖成了 18 字符的 `"ctoken=x; __puus=y"`。
+///
+/// 所以测试一律走这个带目录参数的版本，指向自己的临时目录。
+pub fn sync_cookie_file_in(
+    account: &PanAccount,
+    dir: &std::path::Path,
+) -> Option<std::path::PathBuf> {
     let file = COOKIE_FILES
         .iter()
         .find(|(id, _)| id.eq_ignore_ascii_case(account.id.trim()))
@@ -215,24 +232,73 @@ pub fn sync_cookie_file(account: &PanAccount) -> Option<std::path::PathBuf> {
     if account.cookie.trim().is_empty() {
         return None;
     }
-    let dir = cookie_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
+    if std::fs::create_dir_all(dir).is_err() {
         return None;
     }
     let path = dir.join(file);
-    // 格式必须与安卓 TVBox 用户手放的一致：JSON 对象、键 cookie。
-    // nickname / memberType 是 WinBox 额外写的，jar 不读，但保留
-    // 有助于用户自己核对「这是哪个号」，所以有就带上。
+    /**
+     * ## 夸克 / UC 必须补 nickname + member_type，否则「已登录也报未登录」
+     *
+     * 格式基准：JSON 对象、键 `cookie`（与安卓 TVBox 用户手放的一致）。
+     *
+     * 但 xiaosa 族（木偶/快映 `csp_PanWebShare`、玩偶 `csp_Wogg` 等）对
+     * **夸克与 UC** 的登录判定不看 cookie 是否为空，而是把本文件反序列化成
+     * `merge.i.d` 后要求**三个字段全部非空**：
+     *
+     * ```text
+     * merge.i.d.d()  =  a().length>0 && b().length>0 && c().length>0
+     * 字段映射        =  cookie / member_type / nickname   （@SerializedName）
+     * ```
+     *
+     * 所以只写 `{"cookie":…}` 时后两项为空 → `d()` 返回 false →
+     * 源照样回「还未登录夸克账号,请前往【配置中心】登录」。
+     * 这正是「面板显示已登录、播放却报未登录」的直接原因。
+     *
+     * 两个补位值**不参与任何业务**（jar 内仅做非空校验），因此用占位即可；
+     * 文件里已有真实值（jar 自己回写过）时保留，不覆盖真数据。
+     *
+     * **百度例外**：`merge.b.j` 只读 `cookie` 键（实证），补三键无益，
+     * 故仅在 quark / uc / uctv 上补。
+     */
     let mut obj = serde_json::Map::new();
     obj.insert(
         "cookie".to_string(),
         serde_json::Value::String(account.cookie.clone()),
     );
-    if !account.display_name.trim().is_empty() {
-        obj.insert(
-            "nickname".to_string(),
-            serde_json::Value::String(account.display_name.clone()),
-        );
+    let pid = account.id.trim().to_ascii_lowercase();
+    if matches!(pid.as_str(), "quark" | "uc" | "uctv") {
+        // 旧文件里的真实值优先保留（jar 有时会回写 nick/member_type）
+        let (mut keep_nick, mut keep_type) = (String::new(), String::new());
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(old) = serde_json::from_str::<serde_json::Value>(&raw) {
+                keep_nick = old
+                    .get("nickname")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                keep_type = old
+                    .get("member_type")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+            }
+        }
+        let nick = if !account.display_name.trim().is_empty() {
+            account.display_name.trim().to_string()
+        } else if !keep_nick.is_empty() {
+            keep_nick
+        } else {
+            "暮光".to_string()
+        };
+        let mtype = if keep_type.is_empty() {
+            "1".to_string()
+        } else {
+            keep_type
+        };
+        obj.insert("nickname".to_string(), serde_json::Value::String(nick));
+        obj.insert("member_type".to_string(), serde_json::Value::String(mtype));
     }
     let body = serde_json::Value::Object(obj).to_string();
     std::fs::write(&path, body).ok()?;
@@ -411,25 +477,53 @@ mod tests {
         let tmp = std::env::temp_dir().join("muguang-pan-test");
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        // 临时改不了全局 temp_dir，这里直接验证 JSON 结构
+        // 走**真实写盘函数**（原来这段是手抄一份逻辑自证，实现改了也不会红）
         let acc = PanAccount {
             id: "quark".into(),
             cookie: "ctoken=x; __puus=y".into(),
             saved_at_ms: 1,
             display_name: "测试号".into(),
         };
-        let mut obj = serde_json::Map::new();
-        obj.insert("cookie".into(), serde_json::Value::String(acc.cookie.clone()));
-        if !acc.display_name.trim().is_empty() {
-            obj.insert(
-                "nickname".into(),
-                serde_json::Value::String(acc.display_name.clone()),
-            );
-        }
-        let v = serde_json::Value::Object(obj);
+        // ★ 必须用带目录参数的版本：直接调 sync_cookie_file 会写到
+        //   **用户真实凭据**目录，把真 cookie 覆盖成测试值（实测踩过）
+        let path = sync_cookie_file_in(&acc, &tmp).expect("夸克必须有映射且能写盘");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
         // jar 用 merge.b.w.r(key) = JSONObject(...).optString(key) 读取
         assert_eq!(v.get("cookie").and_then(|x| x.as_str()), Some(acc.cookie.as_str()));
         assert_eq!(v.get("nickname").and_then(|x| x.as_str()), Some("测试号"));
+
+        // ★ 夸克/UC 的登录门（merge.i.d.d()）要求 member_type 也非空，
+        //   缺了就会「已登录仍报未登录」——这条断言锁住它。
+        assert!(
+            v.get("member_type")
+                .and_then(|x| x.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false),
+            "夸克必须写 member_type，否则 merge.i.d.d() 判未登录"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// 百度只读 cookie 键（merge.b.j 实证），不该被塞进 nickname/member_type。
+    #[test]
+    fn 百度_cookie_文件不加三键() {
+        let acc = PanAccount {
+            id: "baidu".into(),
+            cookie: "newlogin=1; BDUSS=x; STOKEN=y".into(),
+            saved_at_ms: 1,
+            display_name: "测试号".into(),
+        };
+        let tmp = std::env::temp_dir().join("muguang-pan-test-baidu");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let path = sync_cookie_file_in(&acc, &tmp).expect("百度有映射");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert!(v.get("cookie").is_some());
+        assert!(
+            v.get("member_type").is_none(),
+            "百度不需要 member_type，多写无益且偏离 WinBox 实证"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
