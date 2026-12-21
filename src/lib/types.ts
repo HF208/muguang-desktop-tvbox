@@ -371,6 +371,66 @@ export function isIpcError(e: unknown): e is IpcError {
   return typeof e === 'object' && e !== null && 'code' in e && 'message' in e
 }
 
+/**
+ * 把「源站原始集名」压成适合按钮显示的精简标签。
+ *
+ * ## 为什么需要（用户反馈「播放源和选集挤到一起」）
+ *
+ * 网盘类源的集名往往是**整条文件名**，实测木偶 4K《两京十五日》：
+ *
+ * ```text
+ * [L 两！井！10！五！日]S01E01.mp4[4.42GB]
+ * [L 两！井！10！五！日]S01E02.mp4[4.66GB]
+ * ```
+ *
+ * 几十个字符塞进一个集数按钮，既显示不全、又把整行挤成一团碎片。
+ * 用户真正需要的是「第几集」，其余（清晰度标记、文件大小）是噪声。
+ *
+ * 提取顺序（命中即返回）：
+ * 1. `S01E05` / `s1e5`      → `E05`
+ * 2. `EP05` / `E05` / `第05集` / `05.` → `第5集`
+ * 3. 纯集数名（`第 12 集`）  → `12`
+ * 4. 都认不出：截断到合理长度（保留原貌，至少不撑破按钮）
+ *
+ * 注意：**只用于显示**，`episodes[].name` 原值仍用于历史匹配与去重，
+ * 所以这里绝不能改数据本身。
+ */
+export function shortEpisodeLabel(name: string, index = -1): string {
+  const raw = (name || '').trim()
+  if (!raw) return index >= 0 ? `${index + 1}` : ''
+
+  // 1) S01E05 → E05（带季/集的标准剧集编号，最可靠）
+  const se = /S\s*(\d{1,2})\s*E\s*(\d{1,4})/i.exec(raw)
+  if (se) return `E${se[2].padStart(2, '0')}`
+
+  // 2) 第 12 集 / 第12集 → 12（纯数字更像集数选择器）
+  const cn = /第\s*(\d{1,4})\s*集/.exec(raw)
+  if (cn) return cn[1]
+
+  // 3) EP05 / E05 / Episode 5 → E05
+  const ep = /(?:EP?|Episode)\s*\.?\s*(\d{1,4})/i.exec(raw)
+  if (ep) return `E${ep[1].padStart(2, '0')}`
+
+  // 4) 已经是短名（≤6 字符）就原样用，不必折腾
+  if (raw.length <= 6) return raw
+
+  // 5) 兜底：去掉扩展名与方括号噪声后再看长度
+  const cleaned = raw
+    .replace(/\.[A-Za-z0-9]{2,5}$/, '') // 去扩展名
+    .replace(/\[[^\]]*\]/g, '') // 去 [4.42GB] 这类标记
+    .trim()
+  if (cleaned && cleaned.length <= 12) return cleaned
+
+  // 6) 长文件名但认不出集号：取「最后一个分隔符之后」的主体。
+  //    `某电影.2024.1080p.BluRay` 这种，最后一段常是压制参数，
+  //    所以取**第一段**更有辨识度（片名通常在最前）。
+  const head = cleaned.split(/[.\/_\-|]+/).filter(Boolean)[0] ?? ''
+  if (head && head.length <= 12) return head
+
+  // 7) 实在认不出：截断。全名仍在 `title` 与 ariaLabel 里，不影响排查。
+  return (head || cleaned || raw).slice(0, 12)
+}
+
 /** 把任意异常转成可展示的中文文案。 */
 export function errText(e: unknown): string {
   if (isIpcError(e)) return e.message

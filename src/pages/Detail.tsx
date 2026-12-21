@@ -21,7 +21,7 @@ import {
 import { isFavorite, toggleFavorite } from '../lib/favorites'
 import type { HistoryEntry } from '../lib/ipc'
 import type { Detail, Item, PlayUrl } from '../lib/types'
-import { errText, shortRemarks } from '../lib/types'
+import { errText, shortEpisodeLabel, shortRemarks } from '../lib/types'
 import './Detail.css'
 
 interface DetailProps {
@@ -830,7 +830,16 @@ export function DetailPage({
                 总集数放「选集(N)」标题里 —— 用户看的是「这部片有几集」，
                 而不是「每条线路各几集」。
               */}
-              {playLines.length > 1 ? (
+              {/*
+                播放源一行：**只要有一条线路就显示**。
+
+                原来写成 `playLines.length > 1`，单线路时整行都不渲染 ——
+                于是「选集」标题直接贴在简介下面，两块糊在一起
+                （用户反馈「播放源和选集挤到一起」，木偶 4K 就是单线路）。
+                单线路也显示，用户能明确看到「当前在哪个源」，
+                区块之间的视觉分隔也稳定。
+              */}
+              {playLines.length > 0 ? (
                 <div className="detail__lines">
                   <span className="detail__lines-label">播放源</span>
                   <div className="detail__lines-list">
@@ -847,6 +856,7 @@ export function DetailPage({
                           .join(' ')}
                         onActivate={() => pickLine(i)}
                         ariaLabel={ln.name || `线路 ${i + 1}`}
+                        title={ln.name}
                       >
                         {ln.name || `线路 ${i + 1}`}
                       </Focusable>
@@ -967,10 +977,23 @@ export function DetailPage({
                             一屏几十个「第 12 集」的大按钮太占地方，
                             纯数字更像播放器的集数选择器。
                             其它名字（预告/花絮/第01集）原样显示。
+
+                            ★ 必须包一层 `.detail__ep-label`：
+                              `.detail__ep` 是 flex 容器，`text-overflow: ellipsis`
+                              对它里面的裸文本**不生效** —— 集名超长时既不省略，
+                              还会被硬挤成一排碎片（实测木偶 4K《两京十五日》
+                              的集名是 `[L 两！井！10！五！日]S01E01.mp4[4.42GB]`，
+                              界面上就成了 `五！日]S01EC` 这种互相粘连的残片）。
                           */}
-                          {/^第 \d+ 集$/.test(ep.name)
-                            ? ep.name.replace(/^第 (\d+) 集$/, '$1')
-                            : ep.name || `${idx + 1}`}
+                          {/*
+                            显示用「精简集号」：网盘源的集名是整条文件名
+                            （`[L 两！井！10！五！日]S01E01.mp4[4.42GB]`），
+                            原样塞进按钮会显示不全、还把整行挤成一团。
+                            `title` 保留全名，悬停可看完整信息。
+                          */}
+                          <span className="detail__ep-label" title={ep.name}>
+                            {shortEpisodeLabel(ep.name, idx)}
+                          </span>
                         </Focusable>
                         {/*
                           下载角标：悬停才显示，不干扰选集。

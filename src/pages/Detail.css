@@ -151,10 +151,31 @@
 }
 
 /* ---------- 集数 ---------- */
+/**
+ * ## 选集区整体
+ *
+ * 用户反馈「播放源和选集挤到一起了」。根因是这块**从来没有过外层间距**：
+ * 之前只靠内部 `.detail__lines` 的 `padding-top` 撑开，而那个元素
+ * 只在「多线路」时才渲染 —— 于是：
+ *
+ * - 单线路时 `.detail__eps-head`（选集标题）直接贴着上面的简介；
+ * - 多线路时线路行与选集标题之间只有 1.5rem/0.75rem，多线路换行后
+ *   两行 chips 会挤到标题上，看起来糊成一块。
+ *
+ * 这里给选集区一个明确的顶部间距，与线路行之间也留出稳定空隙，
+ * 不再依赖「某个条件渲染的子元素恰好有 padding」。
+ */
+.detail__eps {
+  margin-top: var(--sp-5);
+}
+
 .detail__eps-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: var(--sp-3);
+  /* 线路行（可能多行 chips）与「选集」标题之间留出稳定间距 */
+  margin-top: var(--sp-4);
   margin-bottom: var(--sp-3);
 }
 
@@ -167,7 +188,18 @@
 
 .detail__ep-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  /**
+   * 集名可能非常长，窄格子会把文字挤成残片。
+   *
+   * 实测（木偶 4K《两京十五日》）：集名是
+   * `[L 两！井！10！五！日]S01E01.mp4[4.42GB]` 这种几十个字符的串，
+   * 而格子只有 5.5rem —— 放不下几个字，界面上就成了一排
+   * `五！日]S01EC` 之类的碎片，彼此压在一起。
+   *
+   * 放宽到 7.5rem 起步，并允许按可用宽度自动增列；
+   * 真正的字面截断交给 `.detail__ep-label` 的省略号处理。
+   */
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
   gap: 0.5rem;
 }
 
@@ -185,10 +217,27 @@
   text-align: center;
   cursor: pointer;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  /* ★ 不能再对 flex 容器直接写 text-overflow：它只作用于**块级容器
+     的行内内容**，对 flex 子项无效 —— 集名因此既不出省略号，
+     又被硬挤成碎片。真正的省略号放到内层 span 上（见下） */
+  min-width: 0;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
     border-color var(--dur) var(--ease);
+}
+
+/**
+ * 集名文本容器：负责单行显示 + 省略号。
+ *
+ * 必须是**块级/行内块 + overflow hidden**，`text-overflow` 才生效。
+ * 早先省略号直接写在 flex 父级上，等于没写。
+ */
+.detail__ep-label {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .detail__ep:hover {
@@ -453,9 +502,18 @@
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  /* 上留 1.5rem 与简介区隔开，下留 1.25rem 再接「选集」标题 */
-  padding: var(--sp-5) 0 var(--sp-5);
+  /**
+   * 上下留白改成由外层负责：
+   * - 上方间距由 `.detail__eps` 的 margin-top 给（单/多线路都一致）；
+   * - 下方到「选集」标题的间距由 `.detail__eps-head` 的 margin-top 给。
+   *
+   * 原来这里写死 `padding: 1.5rem 0`，叠加到标题自身的 margin 后，
+   * 多线路换行时整块会显得又空又挤（用户看到的「挤到一起」）。
+   */
+  padding: 0;
   flex-wrap: wrap;
+  /* 线路多到换行时，行与行之间要有间隔，否则两排 chips 会粘住 */
+  row-gap: 0.5rem;
 }
 
 /* 「播放源」标签与「选集」标题**同字号同字重**，两行才是一个层级。
@@ -471,12 +529,22 @@
   display: flex;
   gap: 0.4rem;
   flex-wrap: wrap;
+  /* 与父级同理：多排 chips 之间的行距 */
+  row-gap: 0.5rem;
+  /* 线路标签很长时不要把整行撑破，允许收缩 */
+  min-width: 0;
 }
 
 .detail__line-chip {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  /* 线路名可能很长（「百度无限#1」「夸克无限#2 1080P」），
+     限高 + 省略号，避免把选集区挤变形 */
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0.34rem 0.85rem;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
