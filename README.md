@@ -4,8 +4,8 @@
 >
 > 本仓库不在线上存放二进制；安装包请到 [Releases](../../releases) 下载：
 >
-> - **最新版 v0.1.2**：[muguang-v0.1.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z)（整卷，208.5MB）
->   · MD5 `D25A2F1CA2CAECB51F7DAD222BC3BB0B`
+> - **最新版 v0.1.2**：[muguang-v0.1.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z)（整卷，208.6MB）
+>   · MD5 `110E6CD65326832B97AF176990ABF7D3`
 > - v0.1.1（旧版）：[muguang-v0.1.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.1/muguang-v0.1.1.7z)（整卷，162.5MB）
 >   · MD5 `4FDAA93A47CCACACE3FCEBED58C768C1`
 >
@@ -57,6 +57,13 @@ Windows 10/11 桌面影音聚合中心。**Tauri 2 + Rust 内核 + WebView2 大�
    Vulkan 运行时的机器必然失败。本机 `System32` 有该 DLL 故无法复现，
    这正是「开发者能播、用户不能播」的原因。
    现已把 mpv 完整内置进发布包（离线即用），并修正下载兜底链的失效地址。
+6. **修复「设置里切了 mpv，打开片子又变回内置」**
+   按片记忆内核的逻辑有两个缺陷：落盘时无条件写入，首次挂载就把**默认值**
+   `builtin` 记成「本片用户的选择」；恢复时又用 `setPlayerEngine` 写**全局**
+   偏好，让单部片的历史记录反向覆盖用户在设置里选的 mpv。
+   现在只有真实操作（手动切换 / 内置解码失败自动回退）才会被记住，
+   恢复只改本页状态、不再污染全局；记忆键升版并清理旧值，
+   避免已被固化的旧记录继续覆盖新选择。
 
 > 同期改进：新增 17 个回归测试（共 186 项通过）；`runtime/README.md` 记录
 > JRE 必须包含的模块清单与字符集事故说明。
