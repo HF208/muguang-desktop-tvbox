@@ -182,6 +182,25 @@ where
             .then_with(|| kind_rank(a).cmp(&kind_rank(b)))
     });
 
+    // ## JAR 源按 jar 交错排列（修「大部分网盘站点搜不到」）
+    //
+    // 排序把同一 jar 的站点排在一起，而「一份 jar 一个共享 JVM」、
+    // 全局上限只有 6 —— 后面的 jar 整批抢不到名额，且顺序固定，
+    // 重搜多少次结果都一样。交错派发让前 6 个名额覆盖 6 个不同 jar。
+    //
+    // 详见 `interleave_by_jar` 的文档（含实测日志与取舍说明）。
+    {
+        // `Site` 不带 jar 路径（那在 `SourceSpec` 里），先建 key → jar 映射
+        let jar_of: std::collections::HashMap<String, String> = pool
+            .all_specs()
+            .await
+            .into_iter()
+            .filter(|s| matches!(s.kind, crate::model::RuntimeKind::Jar))
+            .map(|s| (s.key.clone(), s.jar.clone()))
+            .collect();
+        targets = interleave_by_jar(targets, &jar_of);
+    }
+
     let scanned = targets.len();
 
     // ## 源数上限
@@ -358,6 +377,76 @@ where
         scanned_sources: scanned,
         elapsed_ms: started.elapsed().as_millis() as u64,
     }
+}
+
+/// 把 JAR 源按「所属 jar」交错排列，非 JAR 源原样排在前面。
+///
+/// ## 解决什么（用户反馈「网盘站点大部分搜不到」）
+///
+/// 日志里成批出现：
+///
+/// ```text
+/// 源 🔍┃飞鱼┃盘搜 返回 error：源进程启动失败：
+///                      JVM 已达并发上限（6 个），本轮跳过
+/// ```
+///
+/// 机制：**一份 jar 一个共享 JVM**（见 `process.rs` 的 `shared_jar_host`），
+/// 而 JVM 全局上限 6、外层并发 12 —— 同一批里必有源抢不到名额被跳过。
+/// 若派发顺序把同一 jar 的十几个站点排在一起，它们会轮流占满那 6 个名额，
+/// 排在后面的 jar **整批永远轮不到**；且顺序固定，重搜多少次都一样，
+/// 用户感受就是「怎么搜都不出新站点」。
+///
+/// 交错后（A1 B1 C1 … A2 B2 C2 …），前 6 个名额覆盖 6 个**不同** jar，
+/// 每个 jar 只需冷启动一次就能服务它的全部站点。
+///
+/// **不引入任何等待或额外超时**：只是改变派发顺序，
+/// 总预算与原来完全一致。
+fn interleave_by_jar(
+    targets: Vec<Site>,
+    jar_of: &std::collections::HashMap<String, String>,
+) -> Vec<Site> {
+    use std::collections::HashMap;
+
+    let (jar_sites, others): (Vec<Site>, Vec<Site>) = targets
+        .into_iter()
+        .partition(|s| matches!(s.kind, crate::model::RuntimeKind::Jar));
+
+    // 按 jar 归组，记录首次出现顺序（决定轮转次序）
+    let mut order: Vec<String> = Vec::new();
+    let mut buckets: HashMap<String, Vec<Site>> = HashMap::new();
+    for s in jar_sites {
+        // 拿不到 jar 路径的各自成组，避免它们互相挤占同一个名额
+        let k = jar_of
+            .get(&s.key)
+            .cloned()
+            .unwrap_or_else(|| format!("__solo__{}", s.key));
+        if !buckets.contains_key(&k) {
+            order.push(k.clone());
+        }
+        buckets.entry(k).or_default().push(s);
+    }
+
+    // 轮转取一，直到全部取空
+    let mut interleaved: Vec<Site> = Vec::new();
+    loop {
+        let mut picked = false;
+        for k in &order {
+            if let Some(list) = buckets.get_mut(k) {
+                if !list.is_empty() {
+                    interleaved.push(list.remove(0));
+                    picked = true;
+                }
+            }
+        }
+        if !picked {
+            break;
+        }
+    }
+
+    // 非 JAR 在前（快、且不占 JVM 名额），JAR 交错排后
+    let mut out = others;
+    out.extend(interleaved);
+    out
 }
 
 /// 搜索单个源，永不返回 Err（错误都折叠成 status）。
@@ -553,6 +642,74 @@ mod tests {
         let a = item("三体");
         let b = item("繁花");
         assert_eq!(dedupe_by_name(&[&a, &b]).len(), 2);
+    }
+
+    // ── interleave_by_jar：修「网盘站点大部分搜不到」的核心调度 ──
+
+    fn site(key: &str, kind: crate::model::RuntimeKind) -> Site {
+        Site {
+            key: key.to_string(),
+            name: key.to_string(),
+            kind,
+            searchable: true,
+            quick_search: false,
+            health: crate::model::Health::Unknown,
+            origin: String::new(),
+            order: 0,
+            player_type: None,
+        }
+    }
+
+    #[test]
+    fn jar源按jar交错_不让同一jar占满名额() {
+        use crate::model::RuntimeKind;
+        // 模拟真实情形：jarA 有 5 个站、jarB 有 2 个、jarC 有 1 个，
+        // 且原顺序是「A 的全部 → B 的全部 → C」（这正是按 kind 排序的结果）。
+        let mut t = Vec::new();
+        for i in 0..5 {
+            t.push(site(&format!("a{i}"), RuntimeKind::Jar));
+        }
+        for i in 0..2 {
+            t.push(site(&format!("b{i}"), RuntimeKind::Jar));
+        }
+        t.push(site("c0", RuntimeKind::Jar));
+
+        let mut jar_of = std::collections::HashMap::new();
+        for i in 0..5 {
+            jar_of.insert(format!("a{i}"), "jarA".to_string());
+        }
+        for i in 0..2 {
+            jar_of.insert(format!("b{i}"), "jarB".to_string());
+        }
+        jar_of.insert("c0".to_string(), "jarC".to_string());
+
+        let out = interleave_by_jar(t, &jar_of);
+        let keys: Vec<&str> = out.iter().map(|s| s.key.as_str()).collect();
+
+        // 前 3 个必须来自 3 个**不同** jar —— 这样 6 个 JVM 名额能覆盖更多 jar
+        assert_eq!(&keys[..3], &["a0", "b0", "c0"], "前三个应是不同 jar：{keys:?}");
+        // 整体不丢站
+        assert_eq!(keys.len(), 8);
+        // 轮转顺序：第二轮 a1 b1，之后只剩 a
+        assert_eq!(&keys[3..5], &["a1", "b1"], "第二轮应继续轮转：{keys:?}");
+    }
+
+    #[test]
+    fn 非jar源排在jar之前且顺序不变() {
+        use crate::model::RuntimeKind;
+        let t = vec![
+            site("j1", RuntimeKind::Jar),
+            site("p1", RuntimeKind::Py),
+            site("j2", RuntimeKind::Jar),
+            site("d1", RuntimeKind::Drpy),
+        ];
+        let mut jar_of = std::collections::HashMap::new();
+        jar_of.insert("j1".into(), "J".into());
+        jar_of.insert("j2".into(), "J".into());
+        let out = interleave_by_jar(t, &jar_of);
+        let keys: Vec<&str> = out.iter().map(|s| s.key.as_str()).collect();
+        // py/drpy 保持原相对顺序且在前（它们不占 JVM 名额）
+        assert_eq!(&keys[..2], &["p1", "d1"], "非 JAR 在前且保序：{keys:?}");
     }
 
     #[test]

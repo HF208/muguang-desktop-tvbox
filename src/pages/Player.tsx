@@ -116,6 +116,26 @@ interface PlayerProps {
 
 /** 控制条空闲隐藏延时。 */
 const IDLE_MS = 3000
+
+/**
+ * 判断是不是**本地文件地址**（本地文件夹连播用）。
+ *
+ * 两种形态都要认，因为内核不同：
+ * - 内置 `<video>` → Tauri asset 协议（`http://asset.localhost/...`）
+ * - mpv            → `file://`
+ *
+ * 这类地址是**磁盘上的真文件**，不需要也不该走「解析接口」那套
+ * （`resolveToStream` 只认站内播放页/加密串，本地地址喂进去必失败）。
+ * 换集/连播时据此直接播放，否则用户看到「点下一集就播不了」。
+ */
+const isLocalMediaUrl = (u: string): boolean => {
+  const s = (u || '').trim()
+  return (
+    s.startsWith('file://') ||
+    s.startsWith('asset://') ||
+    /^https?:\/\/asset\.localhost\//i.test(s)
+  )
+}
 /** 光标轮询间隔：约 8 次/秒，单个 Win32 调用，开销可忽略 */
 const CURSOR_POLL_MS = 120
 
@@ -683,6 +703,15 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
     if (!ctx?.siteKey || !ctx?.vodId) return
     if (ctx.episodes?.length) return
     if (ctx.isLive) return
+    /**
+     * 本地文件不走源详情：`siteKey === 'local'` 不是真源，
+     * 调 `detail()` 必然失败（还会刷一条无意义的错误日志）。
+     *
+     * 本地连播的剧集由 App 通过 `ctx.episodes` 直接给出；
+     * 从「下载页」单文件进来时没有剧集，这里就安静地不拉 ——
+     * 上下集/选集按钮不出现，符合预期。
+     */
+    if (ctx.siteKey === 'local') return
     let alive = true
     setEpsLoading(true)
     void (async () => {
@@ -2636,6 +2665,16 @@ const FAST_FAILED_THRESHOLD = 3
       // 已经是可播流（不是站内播放页）就不用再解析。
       // 判据与 isDirectUrl 保持一致：只看域名是不是官源站内页，
       // 不再用扩展名白名单（哔哩的 `.m4s` 会漏）。
+      // ## 本地文件必须先判（本地文件夹连播）
+      //
+      // 本地地址是 `file://` / `http://asset.localhost/…`，
+      // 前者不匹配 `^https?://`，后者会被当成"某个 http 地址"去问解析接口 ——
+      // 两条路都会失败，表现为「连播到下一个视频就播不了」。
+      if (isLocalMediaUrl(ep.url)) {
+        setPlayUrl(ep.url)
+        toast(`已切到「${ep.name}」`, 'info')
+        return
+      }
       if (/^https?:\/\//i.test(ep.url) && !isSitePageUrl(ep.url)) {
         setPlayUrl(ep.url)
         toast(`已切到「${ep.name}」`, 'info')

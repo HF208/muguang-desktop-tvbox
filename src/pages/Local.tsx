@@ -19,8 +19,15 @@ import './Vod.css'
 interface LocalProps {
   onBack: () => void
   toast: PushToast
-  /** 开始播放：交给播放页（走 file:// 地址） */
-  onPlay: (m: LocalMedia) => void
+  /**
+   * 开始播放。
+   *
+   * 必须把**整个列表和当前下标**一起交给播放页，否则播完这一个
+   * 就无处可去 —— 用户反馈的「文件夹里多个视频，看完一个就没有了」
+   * 正是这里只传了单个文件导致的。播放页拿到列表后会自动连播，
+   * 也能在选集面板里点任意一个。
+   */
+  onPlay: (m: LocalMedia, list: LocalMedia[], index: number) => void
 }
 
 /** 字节数 → 可读大小 */
@@ -154,7 +161,7 @@ export function LocalPage({ onBack, toast, onPlay }: LocalProps) {
                 id={`local-item-${idx}`}
                 group="local-list"
                 className="local-item"
-                onActivate={() => onPlay(m)}
+                onActivate={() => onPlay(m, items, idx)}
                 ariaLabel={m.name}
                 title={m.path}
               >

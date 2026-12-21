@@ -334,6 +334,34 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
         >
           {loading ? '搜索中…' : '搜索'}
         </Focusable>
+
+        {/*
+          ## 重新搜索（强制刷新）
+
+          用户反馈「再次搜索时不出新站点，一直停在刚搜的那一页」。
+          除了路由去重那个 bug（已在 App.tsx 修），还需要一个**显式**
+          的重搜入口：源站恢复、订阅刚更新、或上一次大量源超时，
+          用户都希望能主动再跑一遍，而不是被迫改个词再改回来。
+
+          和「搜索」按钮的区别只在于**不一定换词**：同词重搜，
+          缓存直接作废并重新聚合。
+        */}
+        <Focusable
+          id="srch-refresh"
+          group="srch-bar"
+          className="btn btn--ghost srch__go"
+          disabled={loading || !keyword.trim()}
+          onActivate={() => {
+            const k = (input.trim() || keyword).trim()
+            if (!k) return
+            CACHE = null // 缓存作废，确保真的重新聚合
+            void run(k)
+          }}
+          ariaLabel="重新搜索"
+          title="丢弃缓存，重新聚合一次（源恢复/订阅更新后用）"
+        >
+          重搜
+        </Focusable>
       </div>
 
       <div className="srch__body">

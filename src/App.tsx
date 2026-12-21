@@ -113,6 +113,20 @@ function sameTop(a: Route, b: Route): boolean {
   if (a.name === 'detail' && b.name === 'detail') {
     return a.siteKey === b.siteKey && a.item.id === b.item.id
   }
+  /**
+   * ## 搜索页必须比关键词
+   *
+   * 用户报「进入搜索结果页后再次搜索，站点/结果不刷新，一直停在
+   * 刚搜索的那一次」。根因就在这里：原先只比 `name`，只要还是
+   * `search` 就认定「同一个页面」，于是新关键词的 `push` **不会**
+   * 让 `SearchPage` 重新挂载 —— 而它的首搜只在挂载时跑一次
+   * （`useEffect(..., [])`），结果自然不动。
+   *
+   * 比上关键词后，换词就等于换页面，组件重建 → 重新聚合。
+   */
+  if (a.name === 'search' && b.name === 'search') {
+    return a.keyword.trim() === b.keyword.trim()
+  }
   return true
 }
 
@@ -321,21 +335,43 @@ export default function App() {
             <LocalPage
               onBack={back}
               toast={pushToast}
-              onPlay={(m) =>
+              onPlay={(m, list, index) => {
+                /**
+                 * ## 本地文件夹连播
+                 *
+                 * 把整个列表作为 `episodes` 交给播放页：
+                 * 它已经有成熟的连播机制（`handleVeEnded` → `nextEp`、
+                 * 上下集按钮、选集面板），本地文件复用同一套即可。
+                 *
+                 * 之前只传单个文件，播放页的 `episodes` 为空，
+                 * 播完只能停住 —— 这就是「看完一个就没有了」。
+                 *
+                 * 每个 episode 的 `url` 直接给**可播地址**（不是磁盘路径），
+                 * 并按当前内核选协议；播放页对本地地址会走直通分支，
+                 * 不会去调解析接口。
+                 */
+                const engine = getPlayerEngine()
                 push({
                   name: 'player',
                   ctx: {
                     // 本地文件用固定 siteKey，方便与网络源区分（历史记录也共用）
                     siteKey: 'local',
                     vodId: m.path,
-                    vodName: m.name,
+                    // 用文件夹名做剧名更贴切（「看到第几个」更有意义）；
+                    // 取不到就退回文件名。
+                    vodName: list.length > 1 ? '本地文件夹' : m.name,
                     episodeName: m.name,
                     // 按当前内核给对的地址：内置 <video> 必须用 asset 协议
                     // （file:// 会被 WebView2 的同源策略拒绝），mpv 用 file://
-                    episodeUrl: localUrlForEngine(m.path, getPlayerEngine()),
+                    episodeUrl: localUrlForEngine(m.path, engine),
+                    episodes: list.map((x) => ({
+                      name: x.name,
+                      url: localUrlForEngine(x.path, engine),
+                    })),
+                    episodeIndex: index,
                   },
                 })
-              }
+              }}
             />
           ) : null}
 
