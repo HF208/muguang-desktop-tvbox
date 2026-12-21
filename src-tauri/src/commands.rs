@@ -68,19 +68,50 @@ pub async fn app_info(state: State<'_, Arc<AppState>>) -> Result<AppInfo> {
     })
 }
 
+/// 从注册表两个原始值拼出 Windows 版本号（如 `10.0.22000.2538`）。
+/// `cur` 来自 `CurrentBuildNumber`（REG_SZ，十进制），
+/// `ubr` 来自 `UBR`（REG_DWORD，reg.exe 以 `0x…` 十六进制显示）。
+/// 抽成纯函数便于单测，避免 `cmd /c ver` 的 GBK 输出乱码。
+#[cfg(target_os = "windows")]
+fn format_os_build(cur: &str, ubr: Option<&str>) -> Option<String> {
+    let cur = cur.trim();
+    if cur.is_empty() || !cur.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if let Some(hex) = ubr
+        .map(str::trim)
+        .and_then(|u| u.strip_prefix("0x").or_else(|| u.strip_prefix("0X")))
+    {
+        if let Ok(n) = u32::from_str_radix(hex, 16) {
+            return Some(format!("10.0.{cur}.{n}"));
+        }
+    }
+    Some(format!("10.0.{cur}"))
+}
+
 fn os_build() -> String {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        // 读注册表拿准确 build 号，比 std 的 major.minor 有用。
+        // 读注册表拼出完整版本号（如 10.0.22000.2538）。不能用 `cmd /c ver`：
+        // 中文 Windows 下它的输出是 GBK 编码，from_utf8_lossy 会把「版本」
+        // 解成  乱码。注册表输出为 ASCII：CurrentBuildNumber 是 REG_SZ，
+        // UBR 是 REG_DWORD（十六进制显示，十进制即修订号）。
         // creation_flags 必须加：否则每次调用都会闪一个控制台黑框。
-        if let Ok(o) = std::process::Command::new("cmd")
-            .args(["/c", "ver"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-        {
-            return String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        let reg = |name: &str| -> Option<String> {
+            let o = std::process::Command::new("reg")
+                .args(["query", key, "/v", name])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .ok()?;
+            let s = String::from_utf8_lossy(&o.stdout).to_string();
+            let line = s.lines().find(|l| l.trim_start().starts_with(name))?;
+            line.split_whitespace().last().map(str::to_string)
+        };
+        if let Some(v) = format_os_build(reg("CurrentBuildNumber").as_deref().unwrap_or(""), reg("UBR").as_deref()) {
+            return v;
         }
     }
     String::new()
@@ -4328,5 +4359,40 @@ mod parse_api_tests {
         assert!(extract_stream_url(r#"{"code":404,"msg":"无需处理"}"#).is_none());
         // HTML 播放器页，没有任何引号包裹的流地址
         assert!(extract_stream_url("<html><body>请稍候…</body></html>").is_none());
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod os_build_tests {
+    use super::format_os_build;
+
+    /// 正常组合：UBR 十六进制 0x9ea = 2538，与 cmd /c ver 显示一致
+    #[test]
+    fn 注册表值拼出完整版本号() {
+        assert_eq!(format_os_build("22000", Some("0x9ea")).as_deref(), Some("10.0.22000.2538"));
+        assert_eq!(format_os_build("19045", Some("0x0CE5")).as_deref(), Some("10.0.19045.3301"));
+    }
+
+    /// UBR 缺失 / 异常时退化为三段号，不输出乱码或空串
+    #[test]
+    fn ubr缺失退化为三段号() {
+        assert_eq!(format_os_build("22000", None).as_deref(), Some("10.0.22000"));
+        assert_eq!(format_os_build("22000", Some("")).as_deref(), Some("10.0.22000"));
+        assert_eq!(format_os_build("22000", Some("REG_DWORD")).as_deref(), Some("10.0.22000"));
+    }
+
+    /// build 号本身无效时整体放弃（返回 None 走空串兜底）
+    #[test]
+    fn 非法build号返回空() {
+        assert_eq!(format_os_build("", Some("0x9ea")), None);
+        assert_eq!(format_os_build("22O00", Some("0x9ea")), None);
+    }
+
+    /// 真实环境冒烟：本机注册表应能拼出 10.0.xxxxx(.yyyy)
+    #[test]
+    fn 本机读取版本号非空() {
+        let v = super::os_build();
+        assert!(v.starts_with("10.0."), "本机应读到 10.0.x，实际：{v:?}");
+        assert!(v.chars().all(|c| c.is_ascii_digit() || c == '.'), "不应含非 ASCII 乱码：{v}");
     }
 }
