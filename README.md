@@ -4,12 +4,14 @@
 >
 > 本仓库不在线上存放二进制；安装包请到 [Releases](../../releases) 下载：
 >
-> - **最新版 v0.1.1**：[muguang-v0.1.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.1/muguang-v0.1.1.7z)（整卷，162.5MB）
+> - **最新版 v0.1.2**：[muguang-v0.1.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z)（整卷，174.5MB）
+>   · MD5 `93D1D663AE14E9FE202FA135C102F1F7`
+> - v0.1.1（旧版）：[muguang-v0.1.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.1/muguang-v0.1.1.7z)（整卷，162.5MB）
 >   · MD5 `4FDAA93A47CCACACE3FCEBED58C768C1`
 >
 > **下载步骤**（Windows，需先安装 [7-Zip](https://www.7-zip.org/)）：
 >
-> 1. 下载 `muguang-v0.1.1.7z`
+> 1. 下载 `muguang-v0.1.2.7z`
 > 2. 右键 → 7-Zip → 解压到任意目录
 > 3. 双击 `暮光.exe` 即可运行（便携版，无需安装）
 >
@@ -27,6 +29,25 @@ Windows 10/11 桌面影音聚合中心。**Tauri 2 + Rust 内核 + WebView2 大�
 > 用原生 mpv 作为播放器、Tauri 作为外壳，适合大屏 / 客厅场景（10-foot UI + 四向焦点导航）。
 
 ## 🆕 更新内容
+
+### 2026/12/21 · v0.1.2
+
+1. **修复大量点播站点「能进详情页但点播放没反应」**
+   TVBox 源的 `playerContent` 里 `url` 常是 `[清晰度名, 地址, …]` 数组、
+   `header` 常是 JSON 字符串，此前任一形态都会让整条播放地址被静默丢弃
+   （日志表现「播放 ok：0 条地址」）。现在数组会展开成多条清晰度地址
+   依次尝试，字符串头也能正确解析；实测瓜子影视、哔哩合集、木偶等站点
+   详情页可正常列出集数并起播。`contentType` 同时兼容源侧的 `format` 写法。
+2. **修复内置 JRE 缺字符集模块导致整站详情失败**
+   jlink 裁剪时漏了 `jdk.charsets` / `jdk.localedata`，凡按 gb2312 / Big5
+   解码的站点（如柠檬）搜索有结果但详情必崩。已重建为 27 模块 JRE 并随包分发。
+3. **修复加固壳站点 `ClassFormatError` 无法进入**
+   dex2jar 对个别 dex 会固定写出非法 class（常量池里重复的 tag 字节），
+   引用它的 XBPQ 系站点（射我、🎀港城影视等）整站详情失败。
+   DEX→JAR 转换后新增常量池校验与自动修复，启动时日志可见修复计数。
+
+> 同期改进：新增 13 个回归测试（共 182 项通过）；`runtime/README.md` 记录
+> JRE 必须包含的模块清单与字符集事故说明。
 
 ### 2026/12/19 · v0.1.1
 
