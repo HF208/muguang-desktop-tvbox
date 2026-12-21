@@ -409,4 +409,34 @@ mod tests {
             .iter()
             .all(|k| crate::pandrive::pick_key(full, &[k]).is_some()));
     }
+
+    /// 保护逻辑的边界：只有「旧凭据有效」时才保留旧凭据。
+    ///
+    /// 否则用户遇到的是「旧凭据已失效、新登录又抓不全」的场景 ——
+    /// 那种情况必须把新抓到的 cookie 写进去，不能拿一个坏的旧值
+    /// 永远挡在前面（那样用户无论怎么登都恢复不了）。
+    #[test]
+    fn 旧凭据无效时允许写入新的() {
+        let provider = crate::pandrive::provider("quark").expect("夸克必须存在");
+        // 已失效的旧凭据：两项关键 cookie 都没有
+        let stale = crate::pandrive::PanAccount {
+            id: "quark".into(),
+            cookie: "ctoken=abc; b-user-id=xyz".into(),
+            saved_at_ms: 1,
+            display_name: String::new(),
+        };
+        assert!(
+            !stale.looks_valid(provider),
+            "没有 __pus/__puus 的旧凭据应判为无效，从而允许被新值覆盖"
+        );
+
+        // 对比：有效旧凭据必须被保护
+        let good = crate::pandrive::PanAccount {
+            id: "quark".into(),
+            cookie: "__pus=a; __puus=b".into(),
+            saved_at_ms: 2,
+            display_name: String::new(),
+        };
+        assert!(good.looks_valid(provider), "完整凭据应判为有效并受保护");
+    }
 }
