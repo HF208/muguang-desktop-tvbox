@@ -1,6 +1,6 @@
 [package]
 name = "mediahub"
-version = "0.1.1"
+version = "0.1.2"
 description = "暮光桌面版 TVBox - 桌面影音聚合中心"
 authors = ["暮光"]
 edition = "2021"
