@@ -975,7 +975,7 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   switch (cmd) {
     case 'app_info':
       return mockResult<unknown>({
-        version: '0.1.0-mock',
+        version: '0.1.2-mock',
         os: 'windows (浏览器预览)',
         arch: 'x86_64',
         webview: 'mock',
@@ -1148,7 +1148,7 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     case 'runtime_stats':
       return mockResult<unknown>({ pool: [], relay: [], uptimeMs: 123456, spawns: 3, errors: 1 }) as Promise<T>
     case 'diag_report':
-      return mockResult<unknown>('暮光 0.1.0-mock\n（浏览器预览环境，无真实诊断数据）') as Promise<T>
+      return mockResult<unknown>('暮光 0.1.2-mock\n（浏览器预览环境，无真实诊断数据）') as Promise<T>
     case 'ping_site':
       return mockResult<unknown>(123) as Promise<T>
     case 'remove_subscription':

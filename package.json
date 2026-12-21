@@ -1,7 +1,7 @@
 {
   "name": "mediahub",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "暮光 桌面影音聚合前端（React 18 + TS + Vite 5，10-foot UI）",
   "scripts": {
