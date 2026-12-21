@@ -270,6 +270,51 @@ pub fn run() {
                 // 必须有人负责把它们在闲置后关掉。
                 crate::runtime::process::spawn_idle_reaper();
 
+                /**
+                 * ## 迁移旧版 `weather-city.txt` 里的手动城市
+                 *
+                 * 早期版本把用户填的城市存在 `data/weather-city.txt`，
+                 * 后来天气改成「纯自动定位」时读文件的代码被删了，
+                 * 但文件还留在磁盘上 —— 用户以为设置还在，其实完全没生效。
+                 *
+                 * 这里读出来换成坐标存进 prefs（新机制），并删掉旧文件。
+                 * 只在用户还没手动设过城市时做，避免覆盖新设置。
+                 */
+                {
+                    let cfg = state_for_setup.config.clone();
+                    let http = state_for_setup.http.clone();
+                    let legacy = data_dir.join("weather-city.txt");
+                    let lg = logger.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if !legacy.exists() {
+                            return;
+                        }
+                        if cfg.prefs().await.weather_city.is_some() {
+                            // 新设置优先，旧文件直接清掉
+                            let _ = std::fs::remove_file(&legacy);
+                            return;
+                        }
+                        match crate::weather::migrate_legacy_city_file(&http, &legacy).await {
+                            Some(c) => {
+                                match cfg.save_weather_city(Some(c.clone())).await {
+                                    Ok(()) => lg.info(
+                                        "weather",
+                                        &format!("已迁移旧城市设置：{}", c.name),
+                                    ),
+                                    Err(e) => lg.warn(
+                                        "weather",
+                                        &format!("迁移旧城市设置失败：{e}"),
+                                    ),
+                                }
+                            }
+                            None => lg.warn(
+                                "weather",
+                                "旧城市文件存在但解析不到坐标，暂时保留",
+                            ),
+                        }
+                    });
+                }
+
                 let pool = state_for_setup.pool.clone();
                 let logger2 = logger.clone();
                 let cfg = state_for_setup.config.clone();
@@ -612,8 +657,10 @@ pub fn run() {
             commands_download::subs_jar_status,
             commands_download::subs_jar_fetch,
             commands::discover_feed,
-            commands::weather_now,
-            commands::weather_relocate,
+        commands::weather_now,
+        commands::weather_relocate,
+        commands::weather_search_city,
+        commands::weather_set_city,
             commands::weather_city,
             commands::fetch_image,
             commands::search,

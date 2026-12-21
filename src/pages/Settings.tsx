@@ -1,5 +1,5 @@
 // Settings.tsx — 设置页：站点体检、播放器硬解、组播网卡、运行日志、诊断报告、关于。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Focusable } from '../components/Focusable'
 import {
   IconCopy,
@@ -31,10 +31,12 @@ import {
   snapshot,
   weatherNow,
   weatherRelocate,
+  weatherSearchCity,
+  weatherSetCity,
 } from '../lib/ipc'
 import type { ReleaseMirror } from '../lib/ipc'
 import { adfilterGet, adfilterSet, screenshotOpenDir } from '../lib/ipc'
-import type { AppInfo, GpuInfo, LogLine, Site, Weather } from '../lib/types'
+import type { AppInfo, GpuInfo, LogLine, Site, Weather, WeatherCity } from '../lib/types'
 import { errText } from '../lib/types'
 import { PanPanel } from './PanPanel'
 import { emitApp } from '../lib/appEvents'
@@ -838,15 +840,6 @@ function PanelHead({
   )
 }
 
-/* ───────────────────── 界面天气 ───────────────────── */
-
-/**
- * 天气城市设置。
- *
- * 为什么需要手动指定：IP 定位走的是出口 IP，开了代理/VPN 或者运营商
- * 做了转发时，经常定位到完全不相干的城市（实测在广州却定位到别的省）。
- * 让用户自己填城市名是唯一可靠的办法。
- */
 /* ───────────────────── 界面外观（主题 / 字体 / 字号）───────────────────── */
 
 function AppearancePanel({ toast }: { toast: PushToast }) {
@@ -968,12 +961,91 @@ function AppearancePanel({ toast }: { toast: PushToast }) {
 function WeatherPanel({ toast }: { toast: PushToast }) {
   const [cur, setCur] = useState<Weather | null>(null)
   const [saving, setSaving] = useState(false)
+  /** 手动指定城市的搜索关键词 */
+  const [kw, setKw] = useState('')
+  /** 搜索到的候选城市 */
+  const [cands, setCands] = useState<WeatherCity[]>([])
+  const [searching, setSearching] = useState(false)
+  /** 当前是否处于「手动指定」模式（后端 source === 'manual' 即说明已生效） */
+  const manual = cur?.source === 'manual'
+
+  /**
+   * 自动定位是否落在了国外（很可能是代理出口）。
+   *
+   * ## 为什么要提示
+   *
+   * 用户开了代理 / TUN 后，系统定位与 IP 定位会**同时**落到代理出口，
+   * 实测从芜湖（31.35, 118.43）跳到德国 Falkenstein（50.48, 12.36，
+   * Hetzner 机房）。用户看到「天气定位异常」但不知道原因。
+   *
+   * 判据用中国大致经纬度范围（东经 73~135、北纬 18~54）——
+   * 落到范围外就提示「可能受代理影响，可手动指定城市」。
+   * 这只是**提示**，不改变任何行为（境外用户也会看到，忽略即可）。
+   */
+  const foreignGuess = useMemo(() => {
+    if (!cur || manual) return false
+    const { lat, lon } = cur
+    if (typeof lat !== 'number' || typeof lon !== 'number') return false
+    const inChina = lon >= 73 && lon <= 135 && lat >= 18 && lat <= 54
+    return !inChina
+  }, [cur, manual])
 
   useEffect(() => {
     void weatherNow()
       .then(setCur)
       .catch(() => {})
   }, [])
+
+  /** 搜索城市：输入「芜湖」→ 列出候选（含省份，方便区分同名城市） */
+  const doSearch = async () => {
+    const k = kw.trim()
+    if (!k) {
+      toast('请输入城市名', 'error')
+      return
+    }
+    setSearching(true)
+    try {
+      const list = await weatherSearchCity(k)
+      setCands(list)
+      if (list.length === 0) toast(`没找到「${k}」，换个写法试试（如「芜湖」）`, 'error')
+    } catch (e) {
+      toast(errText(e), 'error')
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  /** 选定某个城市：存 prefs + 立刻重取天气 */
+  const pickCity = async (c: WeatherCity) => {
+    setSaving(true)
+    try {
+      const w = await weatherSetCity(c)
+      setCur(w)
+      setCands([])
+      setKw('')
+      emitApp('weather:refresh')
+      toast(`已设为「${c.name}」${w ? `　${w.text} ${w.temp}°` : ''}`, 'ok')
+    } catch (e) {
+      toast(errText(e), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** 恢复自动定位 */
+  const clearCity = async () => {
+    setSaving(true)
+    try {
+      const w = await weatherSetCity(null)
+      setCur(w)
+      emitApp('weather:refresh')
+      toast(w ? `已恢复自动定位：「${w.city}」` : '已恢复自动定位', 'ok')
+    } catch (e) {
+      toast(errText(e), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   /**
    * 重新定位。
@@ -990,7 +1062,14 @@ function WeatherPanel({ toast }: { toast: PushToast }) {
       emitApp('weather:refresh')
 
       if (w) {
-        const how = w.source === 'system' ? '系统定位' : w.source === 'ip' ? 'IP 定位' : '默认位置'
+        const how =
+          w.source === 'manual'
+            ? '手动指定'
+            : w.source === 'system'
+              ? '系统定位'
+              : w.source === 'ip'
+                ? 'IP 定位'
+                : '默认位置'
         toast(`已定位到「${w.city}」　${w.text} ${w.temp}°（${how}）`, 'ok')
       } else {
         toast('定位失败：请检查系统「设置 → 隐私 → 位置」是否已允许', 'error')
@@ -1006,7 +1085,7 @@ function WeatherPanel({ toast }: { toast: PushToast }) {
     <>
       <PanelHead
         title="天气"
-        desc="自动定位，无需手动填写城市。优先用 Windows 系统定位，失败时回退 IP 定位。"
+        desc="优先自动定位（系统定位 → IP 兜底）。开了代理或定位不准时，可在下方手动指定城市。"
       />
 
       <div className="settings__card">
@@ -1023,10 +1102,110 @@ function WeatherPanel({ toast }: { toast: PushToast }) {
             <dd>
               {cur.low}° ~ {cur.high}°
             </dd>
+            <dt>定位方式</dt>
+            <dd>
+              {cur.source === 'manual' ? (
+                <b>手动指定（最可靠）</b>
+              ) : cur.source === 'system' ? (
+                <b>系统定位（精确）</b>
+              ) : cur.source === 'ip' ? (
+                <b>IP 定位（可能不准）</b>
+              ) : (
+                <b>默认位置（定位未成功）</b>
+              )}
+            </dd>
           </dl>
         ) : (
           <p className="settings__note u-muted">暂时取不到天气数据（网络不通或接口不可用）</p>
         )}
+      </div>
+
+      {/*
+        ## 手动指定城市
+
+        开代理 / VPN / TUN 之后**系统定位和 IP 定位会同时失真**：
+        实测用户在芜湖（31.35, 118.43），两者双双返回德国 Falkenstein
+        （50.48, 12.36，Hetzner 机房所在地）。这种网络环境下任何自动定位
+        都不可靠，只能让用户自己指定。
+
+        城市名 → 坐标用 open-meteo 的正向地理编码（免费、支持中文）。
+      */}
+      <div className="settings__card">
+        <div className="settings__card-title">手动指定城市</div>
+        <p className="settings__note u-muted" style={{ marginTop: 0 }}>
+          开了代理 / VPN 时，系统定位和 IP 定位都会指到代理出口所在城市
+          （常见是海外机房）。遇到这种情况在这里手动填城市，比自动定位可靠。
+        </p>
+
+        {foreignGuess ? (
+          <p
+            className="settings__note"
+            style={{
+              marginTop: '0.5rem',
+              padding: '0.5rem 0.75rem',
+              borderRadius: 'var(--r-sm)',
+              background: 'var(--warn-soft, rgba(255,180,60,0.12))',
+              color: 'var(--warn, #f0a020)',
+            }}
+          >
+            ⚠ 当前定位落在国外（{cur?.city}），很可能是代理出口导致的。
+            请在下方搜索并选定你所在的城市。
+          </p>
+        ) : null}
+
+        <div className="adf-input-row" style={{ marginTop: '0.75rem' }}>
+          <input
+            className="input"
+            value={kw}
+            placeholder="输入城市名，如：芜湖"
+            onChange={(e) => setKw(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void doSearch()
+            }}
+            aria-label="城市名"
+          />
+          <Focusable
+            id="set-weather-search"
+            group="weather-city"
+            className="btn btn--primary"
+            disabled={searching}
+            onActivate={() => void doSearch()}
+          >
+            {searching ? '搜索中…' : '搜索'}
+          </Focusable>
+        </div>
+
+        {cands.length > 0 ? (
+          <div className="settings__chips" style={{ marginTop: '0.75rem' }}>
+            {cands.map((c, i) => (
+              <Focusable
+                key={`${c.name}-${i}`}
+                id={`set-weather-cand-${i}`}
+                group="weather-cand"
+                className="settings__chip"
+                disabled={saving}
+                onActivate={() => void pickCity(c)}
+                ariaLabel={c.name}
+              >
+                {c.name}
+              </Focusable>
+            ))}
+          </div>
+        ) : null}
+
+        {manual ? (
+          <div className="settings__chips" style={{ marginTop: '0.75rem' }}>
+            <Focusable
+              id="set-weather-auto"
+              group="weather-city"
+              className="btn"
+              disabled={saving}
+              onActivate={() => void clearCity()}
+            >
+              恢复自动定位
+            </Focusable>
+          </div>
+        ) : null}
       </div>
 
       <div className="settings__card">
@@ -1049,16 +1228,9 @@ function WeatherPanel({ toast }: { toast: PushToast }) {
           </Focusable>
         </div>
 
-        {cur ? (
+        {manual ? (
           <p className="settings__note u-muted" style={{ marginTop: '0.75rem' }}>
-            当前定位来源：
-            {cur.source === 'system' ? (
-              <b> 系统定位（精确）</b>
-            ) : cur.source === 'ip' ? (
-              <b> IP 定位（可能不准，建议检查系统定位权限）</b>
-            ) : (
-              <b> 默认位置（定位未成功）</b>
-            )}
+            当前已手动指定城市，自动定位不会生效。点「恢复自动定位」可切回。
           </p>
         ) : null}
       </div>

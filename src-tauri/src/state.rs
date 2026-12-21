@@ -49,7 +49,9 @@ impl AppState {
             stream_proxy: StreamProxy::new(http.clone()),
             epg: EpgStore::new(),
             history,
-            // 天气改为纯自动定位（系统定位优先），不再需要手动城市的持久化文件。
+            // 天气：系统定位优先 → IP 兜底 → 默认坐标。
+            // 用户手动指定的城市存在 prefs.json（`weatherCity`），
+            // 由 commands 层读出来后传进来，这里不持有。
             weather: crate::weather::WeatherCache::new(),
             player,
             http,

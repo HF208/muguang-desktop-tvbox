@@ -29,6 +29,7 @@ import type {
   Snapshot,
   Subscription,
   Weather,
+  WeatherCity,
 } from './types'
 
 /** 是否运行在 Tauri 壳内。 */
@@ -147,11 +148,31 @@ export const weatherNow = () => call<Weather | null>('weather_now')
 /**
  * 重新定位并刷新天气。
  *
- * 后端会清缓存后重走「系统定位 → IP 兜底」。不再有「手动指定城市」——
- * 手打城市只能精确到市，解决不了 IP 定位指错城市的根本问题。
+ * 后端会清缓存后重走「系统定位 → IP 兜底」。
+ * 若用户已手动指定城市，则直接沿用该城市（不再自动定位）。
  */
 export const weatherRelocate = () =>
   call<Weather | null>('weather_relocate')
+
+/**
+ * 搜索城市（设置页「手动指定城市」用）。
+ *
+ * ## 为什么需要
+ *
+ * 开代理 / VPN / TUN 后**系统定位和 IP 定位会同时失真**：实测用户在
+ * 芜湖（31.35, 118.43），两者双双返回德国 Falkenstein（50.48, 12.36，
+ * Hetzner 机房）。这种网络环境下任何自动定位都不可靠，只能让用户自己指定。
+ */
+export const weatherSearchCity = (keyword: string) =>
+  call<WeatherCity[]>('weather_search_city', { keyword })
+
+/**
+ * 设置手动天气城市（`null` = 恢复自动定位）。
+ *
+ * 保存后立即清缓存重取，标题栏马上能看到变化。
+ */
+export const weatherSetCity = (city: WeatherCity | null) =>
+  call<Weather | null>('weather_set_city', { city })
 
 /** 发现页：豆瓣热门 / 实时电视剧 / 实时综艺 / 热门动画 */
 export const discoverFeed = () => call<DiscoverSection[]>('discover_feed')
@@ -1133,6 +1154,34 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     case 'remove_subscription':
     case 'set_multicast_interface':
       return mockResult<unknown>(undefined) as Promise<T>
+    case 'weather_now':
+    case 'weather_relocate':
+      return mockResult<unknown>({
+        city: '芜湖 · 安徽',
+        temp: 22,
+        text: '多云',
+        icon: 'cloudy',
+        low: 16,
+        high: 25,
+        atMs: Date.now(),
+        source: 'manual',
+      }) as Promise<T>
+    case 'weather_search_city':
+      return mockResult<unknown>([
+        { name: '芜湖 · 安徽 · 中国', lat: 31.3524, lon: 118.4331 },
+        { name: '芜湖县 · 安徽 · 中国', lat: 31.1, lon: 118.5 },
+      ]) as Promise<T>
+    case 'weather_set_city':
+      return mockResult<unknown>({
+        city: '芜湖 · 安徽',
+        temp: 22,
+        text: '多云',
+        icon: 'cloudy',
+        low: 16,
+        high: 25,
+        atMs: Date.now(),
+        source: 'manual',
+      }) as Promise<T>
     default:
       throw { code: 'MOCK_MISSING', message: `mock 未实现命令：${cmd}` } satisfies IpcError
   }

@@ -113,6 +113,19 @@ pub struct Prefs {
     // 键是网盘 id（baidu / quark / uc / uctv），值是 `crate::pandrive::PanAccount`。
     #[serde(default)]
     pub pan_accounts: crate::pandrive::PanAccounts,
+
+    /// 用户手动指定的天气城市。
+    ///
+    /// ## 为什么需要手动指定
+    ///
+    /// 开代理 / VPN / TUN 之后**系统定位和 IP 定位会同时失真**：
+    /// 实测用户在芜湖（`31.35, 118.43`），开了代理后两者**双双**
+    /// 返回德国 Falkenstein（`50.48, 12.36`，Hetzner 机房）。
+    /// 错误结果还会被 30 分钟缓存吃住，标题栏一直显示德国天气。
+    ///
+    /// `None` = 自动定位（默认行为，保持不变）。
+    #[serde(default)]
+    pub weather_city: Option<crate::weather::WeatherCity>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -261,6 +274,19 @@ impl ConfigStore {
             p.pan_accounts.remove(id);
         }
         crate::pandrive::remove_cookie_file(id);
+        self.persist_prefs().await?;
+        Ok(())
+    }
+
+    /// 设置手动天气城市（`None` = 恢复自动定位）。
+    pub async fn save_weather_city(
+        &self,
+        city: Option<crate::weather::WeatherCity>,
+    ) -> Result<()> {
+        {
+            let mut p = self.prefs.write().await;
+            p.weather_city = city;
+        }
         self.persist_prefs().await?;
         Ok(())
     }

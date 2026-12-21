@@ -478,6 +478,25 @@ export interface Weather {
    * - `system`  系统定位（街区级，准确）
    * - `ip`      IP 兜底（城市级，可能指错城市）
    * - `default` 定位失败后的固定坐标
+   * - `manual`  用户手动指定的城市（最可靠）
    */
-  source?: 'system' | 'ip' | 'default'
+  source?: 'system' | 'ip' | 'default' | 'manual'
+  /** 实际使用的纬度（用于判断定位是否落在可疑区域，如代理出口） */
+  lat?: number
+  /** 实际使用的经度 */
+  lon?: number
+}
+
+/**
+ * 手动指定的天气城市。
+ *
+ * 开代理 / VPN 后系统定位与 IP 定位会**同时**指到代理出口
+ * （实测用户在芜湖，两者双双返回德国 Falkenstein），
+ * 所以必须让用户能自己指定城市。
+ */
+export interface WeatherCity {
+  /** 显示名，如「芜湖 · 安徽 · 中国」 */
+  name: string
+  lat: number
+  lon: number
 }

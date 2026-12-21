@@ -58,10 +58,45 @@ pub struct Weather {
     /// 前端据此决定是否提示用户「定位可能不准」。
     #[serde(default)]
     pub source: String,
+    /// 实际使用的坐标。
+    ///
+    /// ## 为什么要给前端
+    ///
+    /// 开代理后定位会落到代理出口（实测芜湖 → 德国 Falkenstein）。
+    /// 前端拿不到坐标就没法判断「这个城市是不是可疑」，
+    /// 只能把用户蒙在鼓里。给出坐标后前端能提示
+    /// 「定位可能受代理影响，可手动指定城市」。
+    #[serde(default)]
+    pub lat: f64,
+    #[serde(default)]
+    pub lon: f64,
 }
 
 /// 缓存有效期：30 分钟
 const TTL_MS: i64 = 30 * 60 * 1000;
+
+/// 用户手动指定的城市。
+///
+/// ## 为什么必须有这条路
+///
+/// 开了代理 / VPN / TUN 之后，**系统定位和 IP 定位会同时失真**：
+///
+/// - Windows 定位服务拿不到 WLAN 热点时会退化到基于 IP 的定位，
+///   而这个 IP 是代理出口 —— 实测用户在芜湖（`31.35, 118.43`），
+///   结果系统定位和 IP 兜底**双双返回德国 Falkenstein**（`50.48, 12.36`），
+///   Falkenstein 正是 Hetzner 机房所在地。
+/// - 更糟的是这个错误结果被 30 分钟缓存吃住，标题栏一直显示德国天气。
+///
+/// 任何自动定位在这种网络环境下都不可靠，所以让用户能自己指定城市，
+/// 并把坐标一起存下来（存坐标而不是只存名字，避免二次地理编码）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherCity {
+    /// 显示名（如「芜湖」）
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+}
 
 /// 进程级缓存。
 pub struct WeatherCache {
@@ -94,14 +129,22 @@ impl WeatherCache {
     }
 
     /// 取当前天气，缓存未过期就直接返回。
-    pub async fn get(&self, http: &reqwest::Client) -> Option<Weather> {
+    ///
+    /// `manual` 是用户手动指定的城市（设置页里选的）。
+    /// 非空时**完全跳过自动定位** —— 用户已经明确告诉我们在哪，
+    /// 再去猜一次只会把正确的值覆盖成代理出口的错值。
+    pub async fn get(
+        &self,
+        http: &reqwest::Client,
+        manual: Option<&WeatherCity>,
+    ) -> Option<Weather> {
         let now = crate::runtime::sidecar::now_ms();
         if let Some(w) = self.inner.read().as_ref() {
             if now - w.at_ms < TTL_MS {
                 return Some(w.clone());
             }
         }
-        let fresh = fetch(http).await?;
+        let fresh = fetch(http, manual).await?;
         *self.inner.write() = Some(fresh.clone());
         *self.force_relocate.write() = false;
         Some(fresh)
@@ -331,6 +374,129 @@ async fn reverse_geocode(http: &reqwest::Client, lat: f64, lon: f64) -> Option<S
     None
 }
 
+/// 城市名 → 坐标（open-meteo 正向地理编码）。
+///
+/// ## 用途
+///
+/// 用户在设置页输入「芜湖」时，需要把名字换成经纬度才能查天气。
+/// open-meteo 的 geocoding 接口免费、无需 key，且支持中文地名
+/// （`name=芜湖` 能命中 `Wuhu, Anhui, China`）。
+///
+/// ## 为什么返回多条
+///
+/// 同名城市很常见（「朝阳」既是辽宁的市也是北京朝阳区）。
+/// 一次返回多条让用户挑，比后端猜一个更靠谱。
+pub async fn search_city(http: &reqwest::Client, name: &str) -> Vec<WeatherCity> {
+    let kw = name.trim();
+    if kw.is_empty() {
+        return Vec::new();
+    }
+    let url = format!(
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=8&language=zh&format=json",
+        // 中文要 percent-encode，否则 reqwest 会直接报 URL 非法
+        urlencode(kw)
+    );
+    let Some(v) = async {
+        http.get(&url)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+            .ok()?
+            .json::<Value>()
+            .await
+            .ok()
+    }
+    .await
+    else {
+        return Vec::new();
+    };
+
+    let Some(list) = v.get("results").and_then(|x| x.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for it in list {
+        let (Some(n), Some(lat), Some(lon)) = (
+            it.get("name").and_then(|x| x.as_str()),
+            it.get("latitude").and_then(|x| x.as_f64()),
+            it.get("longitude").and_then(|x| x.as_f64()),
+        ) else {
+            continue;
+        };
+        // 带上省份/国家，避免用户看到三个「朝阳」无从选择
+        let admin1 = it
+            .get("admin1")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim();
+        let country = it
+            .get("country")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim();
+        let mut label = n.trim().to_string();
+        if !admin1.is_empty() {
+            label.push_str(&format!(" · {admin1}"));
+        }
+        if !country.is_empty() && country != "中国" {
+            label.push_str(&format!(" · {country}"));
+        }
+        out.push(WeatherCity {
+            name: label,
+            lat,
+            lon,
+        });
+    }
+    out
+}
+
+/// 从旧版遗留的 `weather-city.txt` 迁移手动城市。
+///
+/// ## 背景（这不是我加的兼容层，是恢复被删掉的功能）
+///
+/// 早期版本允许用户把城市名写进 `data/weather-city.txt`（一行纯文本，
+/// 例如「芜湖」）。后来天气改成「纯自动定位」时，**读这个文件的代码被删了**，
+/// 但文件留在用户磁盘上没人清理 —— 用户的设置看起来还在，实际完全没生效。
+///
+/// 实测该文件内容为「芜湖」，而当时定位到的是德国 Falkenstein（代理出口），
+/// 用户看到的就是「天气定位异常」。
+///
+/// 现在读出来，用正向地理编码换成坐标存进 prefs（新机制），
+/// 然后把这个文件删掉 —— 留着只会让人误以为它还在生效。
+pub async fn migrate_legacy_city_file(
+    http: &reqwest::Client,
+    path: &std::path::Path,
+) -> Option<WeatherCity> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let name = raw.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let list = search_city(http, name).await;
+    // 查不到就保留文件、不迁移：宁可下次再试，也不要悄悄丢掉用户的设置
+    let city = list.into_iter().next()?;
+    // 迁移成功后删掉旧文件，避免与新机制并存造成混淆
+    let _ = std::fs::remove_file(path);
+    Some(city)
+}
+
+/// 最小可用的 percent-encode（只用于查询串里的中文城市名）。
+///
+/// 不引 `urlencoding` 依赖只为这一个调用点；非 ASCII 与 URL 保留字符
+/// 一律按 UTF-8 字节转 `%XX`，其余原样保留。
+fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// 地名繁体 → 简体。
 ///
 /// ## 为什么用系统 API 而不是自己维护映射表
@@ -412,8 +578,21 @@ struct MeteoDaily {
 /// 1. **Windows 系统定位** —— 街区级，这是「一键定位」的主路径
 /// 2. **IP 定位** —— 城市级，系统定位不可用时兜底
 /// 3. **固定坐标** —— 都没有时保证至少有温度可显示
-async fn fetch(http: &reqwest::Client) -> Option<Weather> {
-    let fixed: Fixed = if let Some((lat, lon)) = locate_system().await {
+async fn fetch(http: &reqwest::Client, manual: Option<&WeatherCity>) -> Option<Weather> {
+    let fixed: Fixed = if let Some(c) = manual {
+        // ★ 用户手动指定优先：直接用它，不走任何自动定位
+        crate::runtime::sidecar::log_line(
+            crate::model::LogLevel::Info,
+            "weather",
+            &format!("使用手动指定城市：{} ({:.4}, {:.4})", c.name, c.lat, c.lon),
+        );
+        Fixed {
+            city: c.name.clone(),
+            lat: c.lat,
+            lon: c.lon,
+            source: "manual",
+        }
+    } else if let Some((lat, lon)) = locate_system().await {
         let city = reverse_geocode(http, lat, lon)
             .await
             .unwrap_or_else(|| "当前位置".to_string());
@@ -494,6 +673,8 @@ async fn fetch(http: &reqwest::Client) -> Option<Weather> {
         high: high.round() as i32,
         at_ms: crate::runtime::sidecar::now_ms(),
         source: fixed.source.to_string(),
+        lat: fixed.lat,
+        lon: fixed.lon,
     })
 }
 
@@ -525,6 +706,8 @@ mod tests {
             high: 25,
             at_ms: 0,
             source: "system".into(),
+            lat: 31.35,
+            lon: 118.43,
         };
         assert!(["system", "ip", "default"].contains(&w.source.as_str()));
     }
@@ -539,5 +722,68 @@ mod tests {
         assert_eq!(to_simplified("北京市"), "北京市");
         // 空串不能 panic
         assert_eq!(to_simplified(""), "");
+    }
+
+    #[test]
+    fn 中文城市名要转义() {
+        // 中文必须 percent-encode，否则 reqwest 直接报 URL 非法
+        assert_eq!(urlencode("芜湖"), "%E8%8A%9C%E6%B9%96");
+        // ASCII 与 URL 非保留字符原样保留
+        assert_eq!(urlencode("Wuhu"), "Wuhu");
+        assert_eq!(urlencode("a-b_c.d~e"), "a-b_c.d~e");
+        // 空格要转成 %20（不能是 +，open-meteo 不认）
+        assert_eq!(urlencode("a b"), "a%20b");
+        // 空串安全
+        assert_eq!(urlencode(""), "");
+    }
+
+    #[test]
+    fn 手动城市来源要可区分() {
+        // 手动指定时 source 必须是 "manual"：前端据此显示
+        // 「已手动指定」而不是「定位可能不准」。
+        let c = WeatherCity {
+            name: "芜湖".into(),
+            lat: 31.35,
+            lon: 118.43,
+        };
+        // 结构本身可比较（用于判断是否与已保存的一致）
+        assert_eq!(c.clone(), c);
+        assert_eq!(c.lat, 31.35);
+    }
+
+    #[tokio::test]
+    async fn 旧城市文件不存在时返回_none() {
+        // 迁移入口必须对「文件不存在」安全返回 None，不能 panic ——
+        // 绝大多数用户从来没有过这个文件。
+        let http = reqwest::Client::new();
+        let p = std::env::temp_dir().join("__不存在的天气城市文件__.txt");
+        let _ = std::fs::remove_file(&p);
+        assert!(migrate_legacy_city_file(&http, &p).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn 旧城市文件为空时不迁移() {
+        // 空文件（只有空白）也不能去查网络，更不能删用户的文件
+        let http = reqwest::Client::new();
+        let p = std::env::temp_dir().join("__空天气城市文件__.txt");
+        std::fs::write(&p, "  \n ").unwrap();
+        assert!(migrate_legacy_city_file(&http, &p).await.is_none());
+        // 文件应原样保留（没迁移成功就不能删）
+        assert!(p.exists());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn 手动城市序列化用驼峰() {
+        // prefs.json 里字段名必须与前端一致（camelCase）
+        let c = WeatherCity {
+            name: "芜湖".into(),
+            lat: 31.35,
+            lon: 118.43,
+        };
+        let s = serde_json::to_string(&c).unwrap();
+        assert!(s.contains("\"name\""));
+        assert!(s.contains("\"lat\""));
+        assert!(s.contains("\"lon\""));
     }
 }

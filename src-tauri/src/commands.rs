@@ -2906,7 +2906,11 @@ fn base64_encode(input: &[u8]) -> String {
 pub async fn weather_now(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Option<crate::weather::Weather>> {
-    Ok(state.weather.get(&state.http).await)
+    // 用户在设置页手动指定过城市时，**跳过自动定位**：
+    // 开代理后系统定位与 IP 定位会同时指到代理出口（实测双双落到
+    // 德国 Falkenstein），再去猜一次只会把正确值覆盖成错值。
+    let manual = state.config.prefs().await.weather_city;
+    Ok(state.weather.get(&state.http, manual.as_ref()).await)
 }
 
 /// 设置天气城市（空串表示恢复 IP 自动定位）。
@@ -3153,7 +3157,41 @@ pub async fn weather_relocate(
 ) -> Result<Option<crate::weather::Weather>> {
     state.weather.relocate();
     state.logger.info("weather", "手动触发重新定位");
-    Ok(state.weather.get(&state.http).await)
+    let manual = state.config.prefs().await.weather_city;
+    Ok(state.weather.get(&state.http, manual.as_ref()).await)
+}
+
+/// 搜索城市（设置页「手动指定城市」用）。
+///
+/// 返回带省份/国家的候选列表，让用户挑选同名城市。
+/// 网络不通时返回空数组而不是报错 —— 用户可以继续用自动定位。
+#[tauri::command]
+pub async fn weather_search_city(
+    state: State<'_, Arc<AppState>>,
+    keyword: String,
+) -> Result<Vec<crate::weather::WeatherCity>> {
+    Ok(crate::weather::search_city(&state.http, &keyword).await)
+}
+
+/// 设置手动天气城市（`city` 为 `null` 表示恢复自动定位）。
+///
+/// 保存后立刻清缓存并重新取一次天气，标题栏马上能看到变化。
+#[tauri::command]
+pub async fn weather_set_city(
+    state: State<'_, Arc<AppState>>,
+    city: Option<crate::weather::WeatherCity>,
+) -> Result<Option<crate::weather::Weather>> {
+    state.config.save_weather_city(city.clone()).await?;
+    state.weather.relocate();
+    match &city {
+        Some(c) => state
+            .logger
+            .info("weather", &format!("手动指定城市：{}", c.name)),
+        None => state
+            .logger
+            .info("weather", "已恢复自动定位（清除手动城市）"),
+    }
+    Ok(state.weather.get(&state.http, city.as_ref()).await)
 }
 
 /// 读取去广告设置。
