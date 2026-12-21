@@ -1315,6 +1315,30 @@ impl SourceRuntime for ProcessRuntime {
                 .collect();
         }
         /**
+         * ## 地址为空时，把源自己说出口的原因原样抛出去
+         *
+         * 网盘类源（`PanWebShare` 系）在没登录时返回的是
+         *   `{"url":"","msg":"还未登录夸克账号,请前往【配置中心】登录"}`
+         * —— 它**已经明确告诉我们为什么播不了**。原先这里只看 `url`，
+         * 于是日志与界面统统退化成「播放 ok：0 条地址」，用户既不知道
+         * 是「这一集真没有」还是「要先登录」，也无从下手。
+         *
+         * 实测确认（2026-12-21）：夸克 / UC 线路要的是该源自己的第三方
+         * OAuth token（`api.extscreen.com/quarkdrive/token`，需它的
+         * client_id 与 `x-pan-token` 签名），只能由源内置的「配置中心」
+         * 写入；注入夸克网页 cookie 到 `quark_cookie.txt` / `quark_token.txt`
+         * 都不解锁（全新 JVM 复测）。百度线路则正常读取我们注入的 cookie。
+         * 也就是说这类失败**不在宿主可修范围**，但提示必须如实传达 ——
+         * 否则用户会一直以为是软件坏了。
+         *
+         * 只对「确实没有地址」且源给了人话的场景生效，正常出地址时零影响。
+         */
+        if out.is_empty() {
+            if let Some(hint) = source_play_hint(&v) {
+                return Err(Error::Unsupported(hint));
+            }
+        }
+        /**
          * ## 把播放地址的代理端口改写成**本 JVM 的真实端口**
          *
          * 网盘源 `playerContent` 返回 `http://127.0.0.1:9978/proxy?do=pan…`，
@@ -1399,6 +1423,47 @@ fn looks_like_url(s: &str) -> bool {
     ]
     .iter()
     .any(|p| s.starts_with(p))
+}
+
+/// 源在播不出时给出的「人话原因」。
+///
+/// TVBox 约定里 `playerContent` 失败时常带 `msg` / `errMsg`，
+/// 网盘源尤其明确（`还未登录夸克账号,请前往【配置中心】登录`、
+/// `GO代理未启用，请去【配置中心】下载或切换模式`）。
+/// 这些是**用户能照做**的提示，比「0 条地址」有用得多。
+///
+/// 只认这几类可行动关键词：其余 `msg`（如泛泛的「解析失败」）
+/// 不值得打断原有的换源链路，仍按空地址处理。
+fn source_play_hint(v: &serde_json::Value) -> Option<String> {
+    let pick = |k: &str| -> Option<String> {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let msg = pick("msg").or_else(|| pick("errMsg")).or_else(|| pick("error"))?;
+    const ACTIONABLE: &[&str] = &[
+        "还未登录",
+        "未登录",
+        "请先登录",
+        "请登录",
+        "配置中心",
+        "cookie",
+        "Cookie",
+        "token",
+        "Token",
+        "代理未启用",
+        "请前往",
+        "需要会员",
+        "无权限",
+    ];
+    if !ACTIONABLE.iter().any(|k| msg.contains(k)) {
+        return None;
+    }
+    // 控制长度：源的 msg 偶尔会带上一大段 HTML。
+    let clipped: String = msg.chars().take(160).collect();
+    Some(format!("站点提示：{clipped}"))
 }
 
 /// 把 `playerContent` 的返回拆成若干条播放地址。
@@ -1534,6 +1599,50 @@ mod port_rewrite_tests {
 
     // ── play_variants：TVBox 的 url 两种形态 ──
     use super::play_variants;
+    use super::source_play_hint;
+
+    // ── source_play_hint：网盘源「要先登录」这类提示必须传达给用户 ──
+
+    #[test]
+    fn 网盘未登录提示被提取_闪电实测() {
+        // 闪电 • 4K（csp_PanWebShare）夸克线路的真实返回：
+        // url 为空但 msg 已经说清原因，原先被丢成「0 条地址」
+        let v = serde_json::json!({
+            "msg": "还未登录夸克账号,请前往【配置中心】登录",
+            "errMsg": "还未登录夸克账号,请前往【配置中心】登录",
+            "parse": 0,
+            "url": "",
+            "jx": 0
+        });
+        let h = source_play_hint(&v).expect("应提取出提示");
+        assert!(h.contains("还未登录夸克账号"), "要原样带上源的话：{h}");
+        assert!(h.contains("配置中心"), "要包含可行动的指引：{h}");
+    }
+
+    #[test]
+    fn 泛泛失败语不拦换源链路() {
+        // 「解析失败」这类没有可行动信息，不该打断原有的自动换源，
+        // 仍按空地址处理
+        let v = serde_json::json!({"msg": "解析失败", "url": ""});
+        assert!(source_play_hint(&v).is_none());
+    }
+
+    #[test]
+    fn msg缺失或为空不提提示() {
+        assert!(source_play_hint(&serde_json::json!({"url": ""})).is_none());
+        assert!(source_play_hint(&serde_json::json!({"url": "", "msg": "  "})).is_none());
+        // errMsg 兜底（部分源只填这个字段）
+        let v = serde_json::json!({"errMsg": "GO代理未启用，请去【配置中心】下载或切换模式"});
+        assert!(source_play_hint(&v).is_some());
+    }
+
+    #[test]
+    fn 超长提示被截断() {
+        // 源偶尔把整页 HTML 塞进 msg，不能原样喷到界面上
+        let v = serde_json::json!({"msg": format!("请前往【配置中心】登录{}", "x".repeat(600))});
+        let h = source_play_hint(&v).expect("应提取");
+        assert!(h.chars().count() <= 180, "长度应受控，实际 {}", h.chars().count());
+    }
 
     #[test]
     fn url_字符串形态() {
