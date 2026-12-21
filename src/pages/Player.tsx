@@ -1119,6 +1119,20 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
   const resumeAfterSwitchRef = useRef(0)
   /** 已尝试过自动回退，避免内置/mpv 之间来回切 */
   const fallbackTriedRef = useRef(false)
+  /**
+   * 本片内核是否是**用户明确选的**（手动切换 / 内置失败自动回退）。
+   *
+   * ## 为什么必须有这个开关（用户反馈「mpv 用不了，内置可以」）
+   *
+   * 原先的落盘 effect 无条件 `setItem(engineKey, engine)`，而它在首次挂载时
+   * 就会跑一次 —— 于是「从没选过内核」的用户，也被按默认值 builtin 记成了
+   * 「这部片要用 builtin」。之后他到设置里改成 mpv，再打开同一部片，
+   * 恢复逻辑发现 saved=builtin ≠ global=mpv，就把全局偏好又写回 builtin，
+   * 用户表现为「切了 mpv 也没用，一直是内置」。
+   *
+   * 记忆功能只该记**真实选择**，不能记默认值，所以用这个标志把关。
+   */
+  const engineExplicitRef = useRef(false)
 
   /**
    * ## 历史续播：进页面时要跳到的位置
@@ -1147,10 +1161,34 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    * 存在 localStorage（键按站点+片 id），不影响全局默认值：
    * 全局默认仍在设置里，这里只是「这部片的偏好」。
    */
-  const engineKey = ctx?.siteKey && ctx?.vodId ? `mediahub.engine.${ctx.siteKey}.${ctx.vodId}` : ''
-  /** 记录用户当前选择；只有「已记住的值」与当前不同才写，避免初始化时误存 */
+  /**
+   * 键名带 v2：旧版（v1）把「没选过时的默认值」也当成选择写进了记录，
+   * 大量片子因此被固化成 builtin。若继续沿用同一个键，这些被污染的记录
+   * 仍会把用户新设的全局 mpv 覆盖回 builtin —— 症状和用户报的一模一样。
+   * 换命名空间让旧记录直接失效，并顺手删掉，不留垃圾。
+   */
+  const engineKey = ctx?.siteKey && ctx?.vodId ? `mediahub.engine.v2.${ctx.siteKey}.${ctx.vodId}` : ''
+  const legacyEngineKey = ctx?.siteKey && ctx?.vodId ? `mediahub.engine.${ctx.siteKey}.${ctx.vodId}` : ''
+  /** 本片是否已执行过「恢复记忆内核」，避免每次 engine 变化都回滚用户选择 */
+  const engineRestoredRef = useRef(false)
+  /**
+   * 换片时重置「本片是否已明确选择 / 是否已恢复过」。
+   *
+   * 必须声明在落盘与恢复两个 effect **之前**：React 按声明顺序执行 effect，
+   * 放在后面会来不及复位。用 lastKey 比对而不是只靠首挂载守卫，
+   * 这样同一次挂载内切换影片（engineKey 变化）也能正确复位。
+   */
+  const engineKeySeenRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!engineKey) return
+    if (engineKeySeenRef.current === engineKey) return
+    engineKeySeenRef.current = engineKey
+    engineExplicitRef.current = false
+    engineRestoredRef.current = false
+  }, [engineKey])
+
+  /** 只落盘「用户明确选过」的内核；默认值不写，否则会永久锁死这部片 */
+  useEffect(() => {
+    if (!engineKey || !engineExplicitRef.current) return
     try {
       localStorage.setItem(engineKey, engine)
     } catch {
@@ -1158,20 +1196,29 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
     }
   }, [engineKey, engine])
 
-  /** 进页面：若这部片有记录的内核，切过去（只在首次挂载跑一次） */
-  const engineRestoredRef = useRef(false)
+  /**
+   * 进页面：若这部片有记录的内核，切过去（只在首次挂载跑一次）。
+   *
+   * 这里**只改本页状态** `setEngine`，不调 `setPlayerEngine`：
+   * 后者会写全局偏好键，等于让「某一部片的选择」反过来覆盖用户在设置里
+   * 选的默认内核 —— 那正是「设置里选了 mpv，打开片子又变回内置」的成因。
+   */
   useEffect(() => {
     if (engineRestoredRef.current || !engineKey) return
     engineRestoredRef.current = true
     try {
+      // 清掉旧版污染的记录（只删本片这一条，不遍历、不误伤别的键）
+      if (legacyEngineKey) localStorage.removeItem(legacyEngineKey)
       const saved = localStorage.getItem(engineKey)
-      if ((saved === 'builtin' || saved === 'mpv') && saved !== getPlayerEngine()) {
-        setPlayerEngine(saved)
+      if (saved === 'builtin' || saved === 'mpv') {
+        if (saved !== getPlayerEngine()) setEngine(saved)
+        // 已有记录属于用户既往的明确选择，继续允许覆盖更新
+        engineExplicitRef.current = true
       }
     } catch {
       /* 忽略 */
     }
-  }, [engineKey])
+  }, [engineKey, legacyEngineKey])
 
   useEffect(() => {
     const prev = prevEngineRef.current
@@ -1339,6 +1386,8 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
       toast(`内置解码不支持该格式，已切换到 mpv（${reason}）`, 'info')
       // 记住当前位置，mpv 启动后会 seek 回来
       if (!liveFromCtx) resumeAfterSwitchRef.current = posRef.current
+      // 自动回退也算本片的确切选择，下次进来直接用 mpv
+      engineExplicitRef.current = true
       setPlayerEngine('mpv')
     },
     [toast, liveFromCtx],
@@ -4397,6 +4446,8 @@ const FAST_FAILED_THRESHOLD = 3
                 .join(' ')}
               onActivate={() => {
                 const next = engine === 'builtin' ? 'mpv' : 'builtin'
+                // 手动切换是明确选择：允许落盘到本片记忆
+                engineExplicitRef.current = true
                 setPlayerEngine(next)
                 setEngine(next)
                 toast(`已切换到 ${next === 'mpv' ? 'mpv 解码' : '内置解码'}`, 'info')

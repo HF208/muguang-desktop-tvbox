@@ -4,8 +4,8 @@
 >
 > 本仓库不在线上存放二进制；安装包请到 [Releases](../../releases) 下载：
 >
-> - **最新版 v0.1.2**：[muguang-v0.1.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z)（整卷，174.5MB）
->   · MD5 `1FA077B3C4E2ED4FFE763E40362045F9`
+> - **最新版 v0.1.2**：[muguang-v0.1.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z)（整卷，208.5MB）
+>   · MD5 `D25A2F1CA2CAECB51F7DAD222BC3BB0B`
 > - v0.1.1（旧版）：[muguang-v0.1.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.1/muguang-v0.1.1.7z)（整卷，162.5MB）
 >   · MD5 `4FDAA93A47CCACACE3FCEBED58C768C1`
 >
@@ -19,8 +19,8 @@
 > > 否则 JAR / Python / JS 源将无法启动。
 >
 > 压缩包为**空壳包**：不含任何订阅、观看历史与缓存，首次启动会弹出免责声明。
-> 内置豆瓣源，零订阅也能看到首页推荐。播放器（mpv）在首次播放时自动下载，
-> 其余运行时（JRE / Python / Node）已随包提供。
+> 内置豆瓣源，零订阅也能看到首页推荐。mpv 播放器与 JRE / Python / Node
+> 运行时均已随包提供，**解压即可离线播放，无需联网下载**。
 
 Windows 10/11 桌面影音聚合中心。**Tauri 2 + Rust 内核 + WebView2 大屏 UI**，
 支持 JS / Python / drpy / JAR 四类存量 TVBox 源，内置 mpv 播放器，直播多协议，订阅自动嗅探与回滚。
@@ -49,6 +49,14 @@ Windows 10/11 桌面影音聚合中心。**Tauri 2 + Rust 内核 + WebView2 大�
    原先用 `cmd /c ver` 取 Windows 版本，中文系统下其输出为 GBK，
    按 UTF-8 解码后「版本」二字显示为 ``。改为直接读注册表
    （`CurrentBuildNumber` + `UBR`），输出纯 ASCII 的 `10.0.22000.2538` 式完整版本号。
+5. **修复下载版「切到 mpv 毫无反应」（内置能播、mpv 不能播）**
+   `vulkan-1.dll` 是 mpv.exe 的**静态导入**（实测 PE 导入表：47 个静态导入、
+   0 个延迟导入），缺失时 Windows 加载器直接以 `0xc0000135` 终止进程，
+   连 `--version` 都跑不起来。而 mpv 官方包不含该 DLL，原先靠联网补齐，
+   其唯一 LunarG 直链（`1.3.296.0`）**已被下线（404）**——凡系统未装
+   Vulkan 运行时的机器必然失败。本机 `System32` 有该 DLL 故无法复现，
+   这正是「开发者能播、用户不能播」的原因。
+   现已把 mpv 完整内置进发布包（离线即用），并修正下载兜底链的失效地址。
 
 > 同期改进：新增 17 个回归测试（共 186 项通过）；`runtime/README.md` 记录
 > JRE 必须包含的模块清单与字符集事故说明。
