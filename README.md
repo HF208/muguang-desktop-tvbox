@@ -5,7 +5,7 @@
 > 本仓库不在线上存放二进制；安装包请到 [Releases](../../releases) 下载：
 >
 > - **最新版 v0.1.2**：[muguang-v0.1.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z)（整卷，174.5MB）
->   · MD5 `93D1D663AE14E9FE202FA135C102F1F7`
+>   · MD5 `53AD56D726C8D722666A8BC11B5AB53B`
 > - v0.1.1（旧版）：[muguang-v0.1.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.1/muguang-v0.1.1.7z)（整卷，162.5MB）
 >   · MD5 `4FDAA93A47CCACACE3FCEBED58C768C1`
 >
