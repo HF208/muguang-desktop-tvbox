@@ -126,6 +126,21 @@ pub async fn pan_login(
     let started = std::time::Instant::now();
     let mut authed_at: Option<std::time::Instant> = None;
     let mut last_cookies: Vec<(String, String)> = Vec::new();
+    /**
+     * ## 会话是否「齐全」过
+     *
+     * 网盘登录是**渐进**的：页面一打开就带着 `__pus`（设备标识）这类
+     * cookie，但真正的登录态 `__puus` 要等扫码/输 password 成功才出现。
+     *
+     * 原来的判据只看「命中任一 auth cookie」，于是用户刚打开窗口、
+     * 还没登录，20 秒后就被判定「会话未完全就绪」，然后**拿这份半截
+     * cookie 覆盖掉原本完好的凭据** ——
+     * 实测：夸克 2030 字符（含 `__pus __puus`）被覆盖成 1098 字符
+     * （只剩 `__pus`），本来能用的登录态直接没了。
+     *
+     * 所以这里单独记「是否真的齐过」，只有齐过才允许落盘覆盖。
+     */
+    let mut ever_ready = false;
 
     loop {
         tokio::time::sleep(Duration::from_millis(POLL_MS)).await;
@@ -171,14 +186,19 @@ pub async fn pan_login(
                     .all(|k| crate::pandrive::pick_key(&cookie_str, &[k]).is_some())
         };
         if ready {
+            ever_ready = true;
             break;
         }
-        // 已登录但会话未齐：再等一段，超时就按现有 cookie 收工
+        // 摸到 auth cookie 但会话未齐：再多等一段（可能正在扫码/输密码）。
+        // 超时后**不再**拿半截 cookie 覆盖旧凭据，见下面 ever_ready 分支。
         let at = *authed_at.get_or_insert_with(std::time::Instant::now);
         if at.elapsed().as_millis() as u64 > READY_WAIT_MS {
             state.logger.warn(
                 "pan",
-                &format!("{} 会话未完全就绪，按现有 Cookie 保存（可能需重新登录）", provider.name),
+                &format!(
+                    "{} 会话未完全就绪（用户可能还没登完），本次不覆盖已有凭据",
+                    provider.name
+                ),
             );
             break;
         }
@@ -197,6 +217,47 @@ pub async fn pan_login(
             saved_at_ms: 0,
             cookie_len: 0,
         });
+    }
+
+    /**
+     * ## 会话没齐过时，绝不覆盖已有凭据
+     *
+     * 走到这里说明抓到了 cookie，但可能只是**未登录状态的半截 cookie**
+     * （见上面 `ever_ready` 的注释）。如果用户本来已经登录过、
+     * 只是点了「重新登录」又中途关窗，原来的好凭据会被这份半成品顶掉。
+     *
+     * 正确做法：保留旧凭据，如实告诉前端「这次没拿到完整会话」。
+     * 用户重新点一次并真的登完，`ever_ready` 才会为真，那时才落盘。
+     */
+    if !ever_ready {
+        let old = state
+            .config
+            .prefs()
+            .await
+            .pan_accounts
+            .get(provider.id)
+            .cloned();
+        if let Some(old) = old {
+            if old.looks_valid(provider) {
+                let n = old.cookie.matches(';').count() + 1;
+                state.logger.warn(
+                    "pan",
+                    &format!(
+                        "{} 本次未取得完整会话，保留原有凭据（{n} 项 cookie）",
+                        provider.name
+                    ),
+                );
+                return Ok(crate::pandrive::PanStatus {
+                    id: provider.id,
+                    name: provider.name,
+                    hint: provider.hint,
+                    login_url: provider.login_url,
+                    logged_in: true,
+                    saved_at_ms: old.saved_at_ms,
+                    cookie_len: n,
+                });
+            }
+        }
     }
 
     let cookie_str = crate::pandrive::build_cookie_string(&last_cookies);
@@ -308,5 +369,44 @@ mod tests {
         assert_eq!(ready_cookie_names("quark"), &["__pus", "__puus"]);
         assert_eq!(ready_cookie_names("uc"), &["__pus", "__puus"]);
         assert_eq!(ready_cookie_names("uctv"), &["__pus", "__puus"]);
+    }
+
+    /// 回归：只有「设备标识」而没有「登录态」的 cookie 必须判为未就绪。
+    ///
+    /// 实测事故（2026-12-21）：用户点「重新登录」但没登完就超时，
+    /// 夸克凭据从 2030 字符（`__pus` + `__puus`）被覆盖成 1098 字符
+    /// （只剩 `__pus`），本来能用的登录态直接丢失。
+    /// 这条测试锁住「半截 cookie 不算就绪」这个判据。
+    #[test]
+    fn 只有设备标识不算会话就绪() {
+        let half = "__pus=abc; b-user-id=xyz";
+        let need = ready_cookie_names("quark");
+        let ready = need
+            .iter()
+            .all(|k| crate::pandrive::pick_key(half, &[k]).is_some());
+        assert!(!ready, "缺 __puus 时不得判为就绪，否则会覆盖已有凭据");
+
+        let full = "__pus=abc; __puus=def; b-user-id=xyz";
+        let ready2 = need
+            .iter()
+            .all(|k| crate::pandrive::pick_key(full, &[k]).is_some());
+        assert!(ready2, "两项都在才算就绪");
+    }
+
+    /// 百度同理：只有 BDUSS 缺 STOKEN 时是半会话，不能覆盖旧凭据。
+    #[test]
+    fn 百度缺stoken不算会话就绪() {
+        let need = ready_cookie_names("baidu");
+        let half = "newlogin=1; BDUSS=xx";
+        assert!(
+            !need
+                .iter()
+                .all(|k| crate::pandrive::pick_key(half, &[k]).is_some()),
+            "缺 STOKEN 时不得判为就绪"
+        );
+        let full = "newlogin=1; BDUSS=xx; STOKEN=yy";
+        assert!(need
+            .iter()
+            .all(|k| crate::pandrive::pick_key(full, &[k]).is_some()));
     }
 }
