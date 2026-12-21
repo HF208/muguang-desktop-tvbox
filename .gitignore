@@ -14,6 +14,7 @@ __pycache__/
 # 但 JVM stub 的**源码**必须入库。用「先整体忽略、再逐层放行」的经典写法：
 # 必须对每一级父目录都取消忽略，git 才会 descend 到 stubs-src 里。
 /runtime/*
+!/runtime/README.md
 !/runtime/jvm/
 /runtime/jvm/*
 !/runtime/jvm/stubs-src/
@@ -51,4 +52,3 @@ Thumbs.db
 /*.7z
 /*.7z.*
 build-shell/
-

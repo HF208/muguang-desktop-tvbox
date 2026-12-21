@@ -121,6 +121,93 @@ pub struct Detail {
     pub episodes: Vec<Episode>,
 }
 
+/// 宽松解析 `url` 字段：接受字符串、数组、null，任何形态都不让整条记录失败。
+///
+/// ## 数组形态怎么取值
+///
+/// TVBox 的多清晰度约定是 `[名称1, 地址1, 名称2, 地址2, …]`。
+/// 这里取**第一个地址**（奇数下标里第一个非空字符串）作为本条记录的地址，
+/// 保证「至少能播」。完整的多清晰度展开由 `runtime::process::play`
+/// 用 `play_variants` 完成 —— 它会把每一对拆成独立的一条地址。
+///
+/// 单元素数组 `["https://x/a.m3u8"]` 这种（有些源把裸地址包进数组）
+/// 直接当成字符串地址处理。
+fn de_url_lenient<'de, D>(d: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize as _;
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::String(s) => s,
+        serde_json::Value::Array(arr) => {
+            let strs: Vec<String> = arr
+                .into_iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .filter(|s| !s.trim().is_empty())
+                .collect();
+            // 偶数个 → 视为 [名称, 地址, …]，取下标 1；否则取第一个
+            let idx = if strs.len() >= 2 && strs.len() % 2 == 0 {
+                1
+            } else {
+                0
+            };
+            strs.get(idx).cloned().unwrap_or_default()
+        }
+        _ => String::new(),
+    })
+}
+
+/// 宽松解析 `header` 字段：对象、JSON 字符串、null 都吃，任何形态都不报错。
+///
+/// ## 为什么不能只认对象
+///
+/// 蜘蛛里 `header` 常常是**手拼的 JSON 字符串**（它们要直接塞进
+/// HTTP 请求）。严格按 `HashMap` 解析会让整条 `PlayUrl` 失败并被丢弃，
+/// 用户侧表现就是「详情能进、点播放 0 条地址」。
+///
+/// 值统一转成字符串：数字/布尔按字面量，对象/数组用 JSON 序列化 ——
+/// 请求头最终都要变成 `key: value` 文本，这样最不容易丢信息。
+fn de_headers_lenient<'de, D>(d: D) -> Result<std::collections::HashMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize as _;
+
+    fn to_map(v: &serde_json::Value) -> std::collections::HashMap<String, String> {
+        let mut out = std::collections::HashMap::new();
+        if let Some(o) = v.as_object() {
+            for (k, val) in o {
+                let s = match val {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Null => continue,
+                    other => other.to_string(),
+                };
+                if !k.trim().is_empty() {
+                    out.insert(k.clone(), s);
+                }
+            }
+        }
+        out
+    }
+
+    let v = serde_json::Value::deserialize(d)?;
+    match &v {
+        serde_json::Value::Object(_) => Ok(to_map(&v)),
+        // 字符串：先尝试当 JSON 对象解析；不是 JSON 就放弃（不报错）
+        serde_json::Value::String(s) => {
+            let t = s.trim();
+            if t.starts_with('{') {
+                if let Ok(inner) = serde_json::from_str::<serde_json::Value>(t) {
+                    return Ok(to_map(&inner));
+                }
+            }
+            Ok(Default::default())
+        }
+        _ => Ok(Default::default()),
+    }
+}
+
 /// 播放地址。`parse`: 0=直链, 1=需嗅探, 2=需 WebView 解析。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayUrl {
@@ -129,10 +216,53 @@ pub struct PlayUrl {
     /// （实测所有站点 play 都返回「0 条地址」就是这么来的）。
     #[serde(default)]
     pub name: String,
+    /// 播放地址。
+    ///
+    /// ## 为什么是「宽松反序列化」
+    ///
+    /// TVBox 的 `playerContent` 约定里，`url` **有两种形态**：
+    ///
+    /// 1. 字符串：`{"url":"https://x/a.m3u8","parse":0}`
+    /// 2. 数组（多清晰度）：`{"url":["1080","https://x/a.m3u8"],"parse":0}`
+    ///    偶数个元素，`[名称, 地址, 名称, 地址, …]` 交替。
+    ///
+    /// 这里原来是 `String`，遇到数组形态时 `from_value` **整条失败**，
+    /// 结果被 `filter_map(…ok())` 静默丢弃 —— 界面显示「播放 ok：0 条地址」。
+    ///
+    /// 实测（2026-12-21）：
+    /// - 瓜子影视 `{"url":["1080","https://vd.wmvbo.com/…/index.m3u8"]}`
+    /// - 哔哩合集 `{"url":["清晰 480P","http://…&qn=32&type=mpd","流畅 360P","http://…&qn=16&type=mpd"]}`
+    ///
+    /// 两个站点都能搜到、能进详情、**唯独点播放没反应**，就是这条。
+    /// 所以这里放宽成「字符串或数组都能吃」；真正的多清晰度展开在
+    /// `runtime::process::play` 里做（那里能把数组拆成多条地址）。
+    #[serde(default, deserialize_with = "de_url_lenient")]
     pub url: String,
     /// 请求头。TVBox 源用的键名是 **`header`（单数）**，
     /// 这里用 alias 同时认 `header` 和 `headers`。
-    #[serde(default, alias = "header", alias = "hheaders")]
+    ///
+    /// ## 为什么需要宽松反序列化
+    ///
+    /// 源的 `header` 实际有两种形态：
+    ///
+    /// 1. 对象：`{"header":{"User-Agent":"…","Referer":"…"}}`
+    /// 2. **JSON 字符串**：`{"header":"{\"User-Agent\":\"Lavf/57.83.100\"}"}`
+    ///
+    /// 第 2 种在蜘蛛里很常见（它们本来就要把 header 塞进 HTTP 请求，
+    /// 习惯直接拼成字符串）。而这里是 `HashMap`，遇到字符串就反序列化
+    /// 失败 —— 和 `url` 数组那个 bug 一样，**整条 PlayUrl 被静默丢弃**，
+    /// 界面显示「播放 ok：0 条地址」。
+    ///
+    /// 实测（2026-12-21）三个站点全部命中这个形态：
+    /// - 木偶 `"header":"{\"Origin\":\"https://pan.baidu.com\",\"Cookie\":\"…\"}"`
+    /// - 瓜子影视 `"header":"{\"User-Agent\":\"Lavf/57.83.100\",…}"`
+    /// - 哔哩合集 `"header":"{\"cookie\":\"\",\"User-Agent\":\"…\"}"`
+    #[serde(
+        default,
+        alias = "header",
+        alias = "hheaders",
+        deserialize_with = "de_headers_lenient"
+    )]
     pub headers: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub parse: i32,
@@ -148,6 +278,7 @@ pub struct PlayUrl {
     #[serde(
         skip_serializing_if = "Option::is_none",
         rename = "contentType",
+        alias = "format",
         default
     )]
     pub content_type: Option<String>,

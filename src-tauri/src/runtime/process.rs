@@ -1302,12 +1302,7 @@ impl SourceRuntime for ProcessRuntime {
             ),
         );
         // SpiderRunner 返回单条播放入口（url + parse + header），包成数组
-        let mut out: Vec<PlayUrl> = Vec::new();
-        if v.get("url").is_some() {
-            if let Ok(u) = serde_json::from_value::<PlayUrl>(v.clone()) {
-                out.push(u);
-            }
-        }
+        let mut out: Vec<PlayUrl> = play_variants(&v);
         if out.is_empty() {
             let arr = v
                 .get("urls")
@@ -1392,6 +1387,117 @@ impl SourceRuntime for ProcessRuntime {
     }
 }
 
+/// 一个字符串看起来是不是「播放地址」。
+///
+/// 只用来区分 TVBox 多清晰度数组里「名称」与「地址」两种元素，
+/// 判据宽松即可（真正的合法性由播放器判断）。
+fn looks_like_url(s: &str) -> bool {
+    let s = s.trim();
+    [
+        "http://", "https://", "rtmp", "rtsp", "ftp://", "magnet:", "ed2k:", "thunder:", "p2p:",
+        "m3u8", "file:",
+    ]
+    .iter()
+    .any(|p| s.starts_with(p))
+}
+
+/// 把 `playerContent` 的返回拆成若干条播放地址。
+///
+/// ## 为什么需要这个函数（用户反馈「能进详情，但播放解析不出」）
+///
+/// TVBox 约定里 `url` 有两种形态，我们原来只认字符串：
+///
+/// ```text
+/// {"url":"https://x/a.m3u8"}                         // 单地址
+/// {"url":["1080","https://x/a.m3u8"]}                // 多清晰度
+/// {"url":["清晰 480P","http://…","流畅 360P","http://…"]}
+/// ```
+///
+/// 数组形态在 `serde_json::from_value::<PlayUrl>` 处直接失败，
+/// 被 `filter_map(…ok())` 静默丢掉 → 界面「播放 ok：0 条地址」。
+///
+/// 实测两个典型（2026-12-21）：
+/// - **瓜子影视**：详情正常、26 集齐全，点播放永远 0 条
+/// - **哔哩合集**：同上，且带两档清晰度
+///
+/// 这里把数组展开成多条地址，前端会按顺序依次尝试，
+/// 既解决「0 条」，也顺带让多清晰度可选。
+fn play_variants(v: &serde_json::Value) -> Vec<PlayUrl> {
+    // ── 形态一：url 是数组 ──
+    if let Some(arr) = v.get("url").and_then(|x| x.as_array()) {
+        let strs: Vec<&str> = arr
+            .iter()
+            .filter_map(|x| x.as_str())
+            .map(|s| s.trim())
+            .collect();
+        // 全部元素都是字符串，且偶数个，才可能是 [名称, 地址] 交替
+        let all_str = strs.len() == arr.len() && !strs.is_empty();
+        let pairs = all_str
+            && strs.len() >= 2
+            && strs.len() % 2 == 0
+            // 奇数下标是地址、偶数下标不是地址 → 判定为「名称, 地址」对
+            && strs.iter().step_by(2).all(|s| !looks_like_url(s))
+            && strs.iter().skip(1).step_by(2).all(|s| looks_like_url(s));
+
+        let mut out = Vec::new();
+        if pairs {
+            for c in strs.chunks(2) {
+                let (nm, u) = (c[0], c[1]);
+                if u.is_empty() {
+                    continue;
+                }
+                let mut obj = v.clone();
+                if let Some(o) = obj.as_object_mut() {
+                    o.insert("url".to_string(), serde_json::json!(u));
+                    // 源没给线路名时才用清晰度名，避免盖掉源自己的命名
+                    let has_name = o
+                        .get("name")
+                        .and_then(|x| x.as_str())
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
+                    if !has_name && !nm.is_empty() {
+                        o.insert("name".to_string(), serde_json::json!(nm));
+                    }
+                }
+                if let Ok(p) = serde_json::from_value::<PlayUrl>(obj) {
+                    if !p.url.is_empty() {
+                        out.push(p);
+                    }
+                }
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+        // 不是「名称, 地址」对（例如源把多个裸地址包进数组）：每个地址各成一条
+        for s in strs {
+            if s.is_empty() || !looks_like_url(s) {
+                continue;
+            }
+            let mut obj = v.clone();
+            if let Some(o) = obj.as_object_mut() {
+                o.insert("url".to_string(), serde_json::json!(s));
+            }
+            if let Ok(p) = serde_json::from_value::<PlayUrl>(obj) {
+                out.push(p);
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+
+    // ── 形态二：url 是字符串（绝大多数源） ──
+    if v.get("url").is_some() {
+        if let Ok(p) = serde_json::from_value::<PlayUrl>(v.clone()) {
+            if !p.url.is_empty() {
+                return vec![p];
+            }
+        }
+    }
+    Vec::new()
+}
+
 /// 把本机代理地址的端口改写成指定端口。
 ///
 /// ## 只处理「源内部代理」这一类
@@ -1425,6 +1531,158 @@ fn rewrite_local_proxy_port(url: &str, port: u32) -> String {
 #[cfg(test)]
 mod port_rewrite_tests {
     use super::rewrite_local_proxy_port;
+
+    // ── play_variants：TVBox 的 url 两种形态 ──
+    use super::play_variants;
+
+    #[test]
+    fn url_字符串形态() {
+        let v = serde_json::json!({"url":"https://x/a.m3u8","parse":0});
+        let out = play_variants(&v);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].url, "https://x/a.m3u8");
+    }
+
+    #[test]
+    fn url_数组_名称地址对_瓜子影视实测() {
+        // 瓜子影视 playerContent 的真实返回：详情正常但播放一直 0 条
+        let v = serde_json::json!({
+            "parse": 0,
+            "url": ["1080", "https://vd.wmvbo.com/x/index.m3u8"]
+        });
+        let out = play_variants(&v);
+        assert_eq!(out.len(), 1, "必须解析出地址，否则界面显示 0 条");
+        assert_eq!(out[0].url, "https://vd.wmvbo.com/x/index.m3u8");
+        assert_eq!(out[0].name, "1080", "清晰度名要保留，便于用户选择");
+    }
+
+    #[test]
+    fn url_数组_多清晰度_哔哩合集实测() {
+        let v = serde_json::json!({
+            "parse": 0,
+            "url": [
+                "清晰 480P", "http://127.0.0.1:9978/proxy?do=bili&qn=32",
+                "流畅 360P", "http://127.0.0.1:9978/proxy?do=bili&qn=16"
+            ]
+        });
+        let out = play_variants(&v);
+        assert_eq!(out.len(), 2, "两档清晰度各成一条");
+        assert_eq!(out[0].name, "清晰 480P");
+        assert_eq!(out[1].name, "流畅 360P");
+        assert!(out[0].url.contains("qn=32"));
+    }
+
+    #[test]
+    fn url_数组_裸地址不该被当成名称地址对() {
+        // 两个都是地址 → 不能把第一个当地址名、丢掉第二个
+        let v = serde_json::json!({"url":["https://a/1.m3u8","https://b/2.m3u8"]});
+        let out = play_variants(&v);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].url, "https://a/1.m3u8");
+        assert_eq!(out[1].url, "https://b/2.m3u8");
+    }
+
+    #[test]
+    fn url_数组_单元素() {
+        let v = serde_json::json!({"url":["https://x/a.m3u8"]});
+        let out = play_variants(&v);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].url, "https://x/a.m3u8");
+    }
+
+    #[test]
+    fn url_缺失或空返回空() {
+        assert!(play_variants(&serde_json::json!({"url":null})).is_empty());
+        assert!(play_variants(&serde_json::json!({"url":""})).is_empty());
+        assert!(play_variants(&serde_json::json!({})).is_empty());
+        assert!(play_variants(&serde_json::json!({"url":[]})).is_empty());
+    }
+
+    #[test]
+    fn url_数组_反序列化不再整体失败() {
+        // 回归防线：model 层必须吃下数组，否则 PlayUrl 会被整条丢弃
+        let p: crate::model::PlayUrl =
+            serde_json::from_value(serde_json::json!({"url":["720","https://x/a.m3u8"]}))
+                .expect("数组形态不应导致反序列化失败");
+        assert_eq!(p.url, "https://x/a.m3u8");
+    }
+
+    #[test]
+    fn header_是JSON字符串也要能解析() {
+        // 回归防线（2026-12-21 实测三站同形）：header 是字符串而非对象。
+        // 严格 HashMap 解析会失败 → 整条 PlayUrl 被丢 → 「播放 0 条地址」。
+        let p: crate::model::PlayUrl = serde_json::from_value(serde_json::json!({
+            "url": "https://x/a.m3u8",
+            "header": "{\"User-Agent\":\"Lavf/57.83.100\",\"Referer\":\"http://a.com/\"}"
+        }))
+        .expect("header 字符串形态不应导致反序列化失败");
+        assert_eq!(p.url, "https://x/a.m3u8");
+        assert_eq!(
+            p.headers.get("User-Agent").map(String::as_str),
+            Some("Lavf/57.83.100")
+        );
+        assert_eq!(
+            p.headers.get("Referer").map(String::as_str),
+            Some("http://a.com/")
+        );
+    }
+
+    #[test]
+    fn header_对象形态照旧可用() {
+        let p: crate::model::PlayUrl = serde_json::from_value(serde_json::json!({
+            "url": "https://x/a.m3u8",
+            "header": {"Referer": "https://b.com/"}
+        }))
+        .unwrap();
+        assert_eq!(p.headers.get("Referer").map(String::as_str), Some("https://b.com/"));
+    }
+
+    #[test]
+    fn header_非JSON字符串不报错() {
+        let p: crate::model::PlayUrl =
+            serde_json::from_value(serde_json::json!({"url":"https://x/a","header":"not-json"}))
+                .unwrap();
+        assert!(p.headers.is_empty());
+    }
+
+    #[test]
+    fn 瓜子影视真实返回可解析出地址() {
+        // 用户反馈「能进详情页，可是播放源无法解析」的原样返回
+        let v = serde_json::json!({
+            "header": "{\"User-Agent\":\"Lavf/57.83.100\",\"Referer\":\"http://WJiZxLXA2.com/\"}",
+            "danmaku": "http://127.0.0.1:9978/proxy?do=danmu&vodName=两京十五日&vodIndex=01",
+            "parse": 0,
+            "url": ["1080", "https://vd.wmvbo.com/x/1920_1080/aac/h264/hls/decrypt/index.m3u8"],
+            "playUrl": ""
+        });
+        let out = play_variants(&v);
+        assert_eq!(out.len(), 1, "数组 + header字符串 双重陷阱下必须仍能出地址");
+        assert!(out[0].url.ends_with("index.m3u8"));
+        assert_eq!(out[0].name, "1080");
+        assert!(!out[0].headers.is_empty(), "请求头不能丢，否则 CDN 会 403");
+    }
+
+    #[test]
+    fn 木偶真实返回可解析出地址() {
+        let v = serde_json::json!({
+            "format": "application/octet-stream",
+            "header": "{\"Origin\":\"https://pan.baidu.com\",\"Cookie\":\"newlogin=1; BAIDUID=xx\"}",
+            "parse": 0,
+            "url": "http://127.0.0.1:9978/proxy?do=pan&type=2&site=baidu&shareId=&fileId=109041165058344&fileToken="
+        });
+        let out = play_variants(&v);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].url.contains("do=pan"));
+        assert_eq!(
+            out[0].headers.get("Cookie").map(|s| s.starts_with("newlogin")),
+            Some(true)
+        );
+        // format → contentType 也要认下来（源用 format 表达媒体类型）
+        assert_eq!(
+            out[0].content_type.as_deref(),
+            Some("application/octet-stream")
+        );
+    }
 
     #[test]
     fn 改写网盘代理端口() {

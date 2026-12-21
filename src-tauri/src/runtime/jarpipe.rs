@@ -290,6 +290,15 @@ pub async fn convert_dex_to_jar(
     //
     // 所以转换产物必须把原始 jar 的非 dex / 非签名条目原样搬回来，否则原生桥
     // 即使跑起来也拿不到载荷 —— 整条链路断在第一步。
+    // ★ 先修 dex2jar 偶尔产出的非法 class（见 repair_malformed_classes）。
+    //   必须在 rename 之前对 `out` 做，之后才会被搬入缓存。
+    let repaired_classes = repair_malformed_classes(&out)?;
+    if repaired_classes > 0 {
+        logger.info(
+            "jar",
+            &format!("修复 dex2jar 产物中 {repaired_classes} 个非法 class（常量池重复 tag 字节）"),
+        );
+    }
     let carried = copy_payload_entries(&out, src)?;
     if carried > 0 {
         logger.info(
@@ -345,6 +354,182 @@ fn jar_is_usable(p: &Path) -> bool {
         }
     }
     false
+}
+
+/// 修 dex2jar 偶尔写出的**非法 class 文件**（常量池里多了一个 tag 字节）。
+///
+/// ## 为什么需要
+///
+/// 实测（2026-12-21，`f16cff022b42adb4` 那个 604 个类的转换产物）：
+/// `com/github/catvod/spider/merge/f/اۭ.class` 的常量池第 213 项本该是
+/// 「UTF8: java/lang/InterruptedException」，字节却是
+///
+/// ```text
+/// 01 01 00 1e "java/lang/InterruptedException"
+/// ^^ tag=1 后面多了一个 0x01
+/// ```
+///
+/// JVM 只好把这 256 字节整段当字符串吞下去，后续解析全部错位，最后报
+/// `java.lang.ClassFormatError: Unknown constant tag 50`。xref 里
+/// `XBPQ`（射我 / 港城影视 / 片库 等）会引用这个类 → 整站详情失败。
+///
+/// 重新转换一次结果完全相同（确定性 bug），所以只能在产物上修：
+/// 若常量池解析失败，就对每个「tag=1 且紧跟的字节也是 0x01」的项尝试删掉
+/// 那个重复字节，重新解析通过才算修好。只有真正损坏的类别才会走到这里。
+fn try_repair_class(data: &[u8]) -> Option<Vec<u8>> {
+    if data.len() < 10 || &data[0..4] != b"\xca\xfe\xba\xbe" {
+        return None;
+    }
+    if class_constant_pool_end(data).is_some() {
+        return None; // 合法 class，不碰
+    }
+
+    // 收集损坏前能解析到的各个 UTF8 常量起点（tag == 1 的位置）
+    let count = u16::from_be_bytes([data[8], data[9]]) as usize;
+    let mut starts: Vec<usize> = Vec::new();
+    let mut i = 10usize;
+    let mut idx = 1usize;
+    while idx < count && i < data.len() {
+        let start = i;
+        let tag = data[i];
+        i += 1;
+        match tag {
+            1 => {
+                starts.push(start);
+                if i + 2 > data.len() {
+                    break;
+                }
+                let len = u16::from_be_bytes([data[i], data[i + 1]]) as usize;
+                i += 2 + len;
+            }
+            3 | 4 | 9 | 10 | 11 | 12 | 17 | 18 => i += 4,
+            5 | 6 => {
+                i += 8;
+                idx += 1;
+            }
+            7 | 8 | 16 | 19 | 20 => i += 2,
+            15 => i += 3,
+            _ => break,
+        }
+        idx += 1;
+    }
+
+    // 候选：UTF8 项的 tag 后面紧跟着另一个 0x01（重复写了一次 tag）
+    for s in starts {
+        if data.get(s + 1) == Some(&1) {
+            let mut fixed = Vec::with_capacity(data.len() - 1);
+            fixed.extend_from_slice(&data[..s + 1]);
+            fixed.extend_from_slice(&data[s + 2..]);
+            if class_constant_pool_end(&fixed).is_some() {
+                return Some(fixed);
+            }
+        }
+    }
+    None
+}
+
+/// 按 JVM 规范走一遍常量池，返回常量池之后的偏移；非法则返回 None。
+fn class_constant_pool_end(data: &[u8]) -> Option<usize> {
+    if data.len() < 10 || &data[0..4] != b"\xca\xfe\xba\xbe" {
+        return None;
+    }
+    let count = u16::from_be_bytes([data[8], data[9]]) as usize;
+    if count == 0 {
+        return None;
+    }
+    let mut i = 10usize;
+    let mut idx = 1usize;
+    while idx < count {
+        if i >= data.len() {
+            return None;
+        }
+        let tag = data[i];
+        i += 1;
+        match tag {
+            1 => {
+                if i + 2 > data.len() {
+                    return None;
+                }
+                let len = u16::from_be_bytes([data[i], data[i + 1]]) as usize;
+                i += 2;
+                if i + len > data.len() {
+                    return None;
+                }
+                i += len;
+            }
+            3 | 4 | 9 | 10 | 11 | 12 | 17 | 18 => i += 4,
+            5 | 6 => {
+                i += 8;
+                idx += 1; // long / double 占两个槽位
+            }
+            7 | 8 | 16 | 19 | 20 => i += 2,
+            15 => i += 3,
+            _ => return None,
+        }
+        if i > data.len() {
+            return None;
+        }
+        idx += 1;
+    }
+    Some(i)
+}
+
+/// 扫描整个转换产物，修掉能修的非法 class，返回修复数量。
+fn repair_malformed_classes(jar: &Path) -> Result<usize> {
+    use std::io::{Read, Write};
+
+    let file = std::fs::File::open(jar)?;
+    let mut zin = zip::ZipArchive::new(file)
+        .map_err(|e| Error::Internal(format!("打开转换产物失败：{e}")))?;
+    let mut entries: Vec<(String, bool, Vec<u8>)> = Vec::with_capacity(zin.len());
+    let mut repaired = 0usize;
+    for i in 0..zin.len() {
+        let mut f = match zin.by_index(i) {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        let name = f.name().to_string();
+        let is_dir = f.is_dir();
+        let mut buf = Vec::new();
+        if !is_dir {
+            f.read_to_end(&mut buf)?;
+            if name.ends_with(".class") {
+                if let Some(fixed) = try_repair_class(&buf) {
+                    buf = fixed;
+                    repaired += 1;
+                }
+            }
+        }
+        entries.push((name, is_dir, buf));
+    }
+    if repaired == 0 {
+        return Ok(0);
+    }
+
+    let tmp = jar.with_extension("repair.part");
+    let _ = std::fs::remove_file(&tmp);
+    {
+        let out_file = std::fs::File::create(&tmp)?;
+        let mut writer = zip::ZipWriter::new(out_file);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, is_dir, buf) in &entries {
+            if *is_dir {
+                let _ = writer.add_directory(name.as_str(), opts);
+            } else {
+                writer
+                    .start_file(name.as_str(), opts)
+                    .map_err(|e| Error::Internal(format!("写修复后的 jar 失败：{e}")))?;
+                writer.write_all(buf)?;
+            }
+        }
+        writer
+            .finish()
+            .map_err(|e| Error::Internal(format!("收尾修复后的 jar 失败：{e}")))?;
+    }
+    std::fs::remove_file(jar)?;
+    std::fs::rename(&tmp, jar)?;
+    Ok(repaired)
 }
 
 
@@ -679,6 +864,44 @@ pub fn ensure_shims(shim_dir: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 造一个只有常量池的最小 class 文件（魔数 + 版本 + cp + 空的尾部标记）。
+    fn fake_class(cp_entries: &[Vec<u8>]) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"\xca\xfe\xba\xbe");
+        b.extend_from_slice(&[0, 0]); // minor
+        b.extend_from_slice(&[0, 50]); // major = Java 6
+        b.extend_from_slice(&((cp_entries.len() + 1) as u16).to_be_bytes());
+        for e in cp_entries {
+            b.extend_from_slice(e);
+        }
+        b.extend_from_slice(&[0, 0, 0, 0]); // access_flags ... 占位，解析器不管
+        b
+    }
+
+    fn utf8_entry(s: &str) -> Vec<u8> {
+        let mut e = vec![1u8];
+        e.extend_from_slice(&(s.len() as u16).to_be_bytes());
+        e.extend_from_slice(s.as_bytes());
+        e
+    }
+
+    #[test]
+    fn 非法class_重复的tag字节能被修复() {
+        // 复现实测形态：tag=1 后面多写了一个 0x01，再是长度与字符串
+        let mut bad = utf8_entry("java/lang/InterruptedException");
+        bad.insert(1, 1); // 在 tag 后插入重复的 0x01
+        let data = fake_class(&[utf8_entry("A"), bad, utf8_entry("B")]);
+        assert!(
+            class_constant_pool_end(&data).is_none(),
+            "原样的损坏 class 必须解析失败"
+        );
+        let fixed = try_repair_class(&data).expect("应能修好重复 tag 字节");
+        assert!(class_constant_pool_end(&fixed).is_some());
+        assert_eq!(fixed.len(), data.len() - 1);
+        // 正常 class 不该被改
+        assert!(try_repair_class(&fake_class(&[utf8_entry("ok")])).is_none());
+    }
 
     #[test]
     fn 路径推导正确() {
