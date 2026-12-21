@@ -292,10 +292,16 @@ pub async fn install_mpv(
 /// Vulkan 运行时组件的下载源（LunarG 官方可再分发包）。
 ///
 /// `vulkan-runtime-components.zip` 是 LunarG 提供的**运行时组件**包，
-/// 体积约 13MB，里面有 x64/x86 两份 `vulkan-1.dll`。
+/// 体积约 15MB，里面有 x64/x86 两份 `vulkan-1.dll`。
 /// 相比 300MB 的完整 SDK，这才是分发场景该用的东西。
+///
+/// ★ 版本号必须实测存活：LunarG 会把旧版本的 `sdk/download/<ver>/...`
+/// 直链下线（实测 `1.3.296.0` 已 404）。缺 vulkan-1.dll 时 mpv.exe 会以
+/// `0xc0000135` 直接退出，用户看到的就是「切到 mpv 毫无反应」，
+/// 所以这里宁多留两个新版地址做冗余，也不要写死一个会过期的。
 const VULKAN_RT_URLS: &[&str] = &[
-    "https://sdk.lunarg.com/sdk/download/1.3.296.0/windows/vulkan-runtime-components.zip",
+    "https://sdk.lunarg.com/sdk/download/1.4.321.0/windows/vulkan-runtime-components.zip",
+    "https://sdk.lunarg.com/sdk/download/1.4.309.0/windows/vulkan-runtime-components.zip",
 ];
 
 /// 确保 `runtime/mpv/` 下存在 `vulkan-1.dll`。
@@ -726,6 +732,13 @@ mod tests {
     #[test]
     fn 多下载源都提供() {
         assert!(MPV_DOWNLOAD_URLS.len() >= 2, "应至少有两个下载源做冗余");
+        // vulkan-1.dll 是 mpv.exe 的静态导入，取不到就 0xc0000135 直接退出；
+        // 而 LunarG 会把旧版本直链下线（1.3.296.0 实测已 404），
+        // 所以必须留多个版本做冗余，不能只押一个地址。
+        assert!(
+            VULKAN_RT_URLS.len() >= 2,
+            "Vulkan 运行时源应至少两个，防单一直链被下线"
+        );
         assert!(
             MPV_DOWNLOAD_URLS.iter().all(|u| u.starts_with("https://")),
             "所有源都必须是 https"
