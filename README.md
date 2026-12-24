@@ -54,7 +54,7 @@ Windows 10/11 桌面影音聚合中心 · Tauri 2 + Rust 内核 + WebView2 大�
 <td><b>v0.2.0</b>（最新）</td>
 <td><a href="https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.0/muguang-v0.2.0.7z">muguang-v0.2.0.7z</a></td>
 <td><b>215.3 MB</b>（整卷）</td>
-<td><code>EC2B27004364FA96A170D42FDFB026E7</code></td>
+<td><code>E59EED12ED3157C7942A29EE796B26E4</code></td>
 </tr>
 <tr>
 <td>v0.1.2（旧版）</td>
