@@ -640,6 +640,12 @@ pub struct PlayerState {
     /// 每次 `open()` 都要清零，否则上一集的「已播完」会立刻把下一集也跳过。
     #[serde(default)]
     pub eof: bool,
+    /// 新文件是否已经真正 loaded（mpv `file-loaded` 事件）。
+    /// `open()` 置 false，`FileLoaded` 置 true；`EndFile` 只有在它为 true 时
+    /// 才会把 `eof` 置 true —— 否则换集时旧文件收尾的 end-file(eof) 会把
+    /// 新一集误标成「已播完」，前端连环自动跳集（实测 1 秒跳 10 集）。
+    #[serde(default)]
+    pub file_loaded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -672,6 +678,9 @@ pub struct PlayerCommand {
     pub action: String,
     #[serde(default)]
     pub value: Option<f64>,
+    /// 文本载荷（mpv 弹幕 OSD 等需要字符串参数的命令用）
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 /// 屏幕矩形（物理像素），用于把 mpv 子窗口对齐到 WebView 的占位区。

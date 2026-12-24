@@ -50,6 +50,13 @@ pub struct HistoryEntry {
     pub episode_name: String,
     /// 该集播放地址（用于续播时直接拉起）
     pub episode_url: String,
+    /// 该集所属播放线路名（TVBox 的 `vod_play_from`）。
+    ///
+    /// 网盘 JAR 源的 `playerContent(flag, id)` 要求第一个参数是线路名；
+    /// 历史续播时只有剧集标识不够，必须把线路名一起记下来才能重新取流。
+    /// 旧历史文件没有这个字段，`default` 兼容为 None（续播时退化为原行为）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// 集内进度（毫秒）
     pub position_ms: i64,
     /// 总时长（毫秒）。0 表示无法获取（直播或源未返回）
@@ -248,11 +255,39 @@ mod tests {
             pic: None,
             episode_name: "第1集".into(),
             episode_url: "http://x/1.m3u8".into(),
+            source: None,
             position_ms: pos,
             duration_ms: dur,
             updated_at_ms: 0,
             finished: false,
         }
+    }
+
+    #[test]
+    fn 旧历史缺少source字段仍可反序列化() {
+        // 兼容已有 history.json：source 字段是后来新增的，旧数据没有它
+        let old = serde_json::json!({
+            "siteKey": "木偶",
+            "vodId": "/index.php/vod/detail/id/9004.html",
+            "vodName": "两京十五日",
+            "episodeName": "第01集",
+            "episodeUrl": "xxx__1",
+            "positionMs": 1000,
+            "durationMs": 0,
+            "updatedAtMs": 1,
+            "finished": false
+        });
+        let e: HistoryEntry = serde_json::from_value(old).expect("旧历史必须仍能读");
+        assert!(e.source.is_none());
+    }
+
+    #[test]
+    fn 历史记住线路名用于续播取流() {
+        let mut e = mk("x", 1000, 0);
+        e.source = Some("夸克无限#1".into());
+        let s = serde_json::to_string(&e).unwrap();
+        let back: HistoryEntry = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.source.as_deref(), Some("夸克无限#1"));
     }
 
     #[tokio::test]

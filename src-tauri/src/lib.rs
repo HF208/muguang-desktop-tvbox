@@ -26,6 +26,7 @@ mod localmedia;
 mod log;
 mod model;
 mod pandrive;
+mod pan_cloud;
 mod player;
 mod runtime;
 mod screenshot;
@@ -245,9 +246,22 @@ pub fn run() {
                             [60, 300, 800, 1500, 2200, 3000, 3800, 4600, 5400, 6500];
                         for (idx, delay) in delays.into_iter().enumerate() {
                             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                            // ## 用户主动最小化后绝不能再抢回窗口
+                            //
+                            // 这套兜底本来只针对「WebView2 启动期把窗口改回最小化」，
+                            // 但它把 IsIconic 一律当成异常强制 show —— 用户刚打开软件
+                            // 就点最小化时，最多会被它弹回来 3 次（反馈「最小化还是弹回主界面」）。
+                            // 前端首帧画完会调 ui_ready；一旦收到它，说明启动期已过，
+                            // 此后任何最小化都是用户操作，这里直接停手。
+                            if crate::state::UI_READY.load(std::sync::atomic::Ordering::SeqCst) {
+                                logger2.info("boot", "前端已就绪，停止启动期窗口兜底（尊重用户最小化）");
+                                break;
+                            }
                             reapply_geometry(&win2, &logger2, idx + 1);
                         }
-                        logger2.info("boot", "窗口稳定期检查结束");
+                        if !crate::state::UI_READY.load(std::sync::atomic::Ordering::SeqCst) {
+                            logger2.info("boot", "窗口稳定期检查结束");
+                        }
                     });
                 }
             } else {
@@ -256,6 +270,35 @@ pub fn run() {
 
             logger.info("boot", "窗口已就绪");
             let _ = handle.emit("app://ready", serde_json::json!({"ok": true}));
+
+            // ── 把已保存的网盘登录凭据重新落盘成 jar 期望的 cookie 文件 ──
+            //
+            // 铁律级依赖：`sun.json` 族源（木偶/快映 `csp_PanWebShare`、玩偶
+            // `csp_Wogg`）的 `detailContent` 组装播放线路前会调
+            // `filterCloudDiskLinks(url)`：jar 的 `merge.m.k.b()` 读
+            // `<tmpdir>/tvbox-ext/TVBox/{quark_cookie.txt,uc_cookie.txt,baidu.txt}`，
+            // 文件缺失 → 返回类型名（"quark"/"baidu"…）而不是 http 地址 →
+            // `Pan.detailContentVodPlayFrom` 里 `startsWith("http")` 为假 → 线路被丢弃 →
+            // 详情页返回 0 集（用户看到「网盘站点没有播放源和选集」）。
+            //
+            // 而 cookie 文件在 %TEMP% 里，Windows 磁盘清理/重启/杀软都会删；
+            // prefs.json 里的登录凭据还在，但过去只有登录成功或手动点「重新同步」
+            // 才写文件 —— 于是某个时刻之后所有网盘站都变成 0 集。
+            // 启动时无条件从 prefs 重建一次（几毫秒，幂等），彻底断掉这个依赖链。
+            {
+                let cfg = state_for_setup.config.clone();
+                let lg = logger.clone();
+                tauri::async_runtime::spawn(async move {
+                    let prefs = cfg.prefs().await;
+                    let n = crate::pandrive::sync_missing_cookie_files(&prefs.pan_accounts);
+                    if n > 0 {
+                        lg.info(
+                            "boot",
+                            &format!("已从已保存账号补齐 {n} 个缺失的网盘 cookie 文件（已存在的保留由 jar 自行刷新）"),
+                        );
+                    }
+                });
+            }
 
             // ── 后台预热豆瓣源进程 ──
             //
@@ -704,6 +747,7 @@ pub fn run() {
             commands::cursor_pos,
             commands::set_window_fullscreen,
             commands::get_window_fullscreen,
+            commands::window_minimize,
             commands::player_hw_mode,
             commands::runtime_logs,
             commands::runtime_stats,

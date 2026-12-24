@@ -66,6 +66,24 @@ const MAX_ROUTES: usize = 4096;
 struct Route {
     url: String,
     headers: HashMap<String, String>,
+    /// 上游真实总字节数（惰性探测并缓存；0/None 表示没探到）。
+    ///
+    /// ── 为什么需要它 ──
+    /// 源 JVM 的 `/proxy?do=pan` 网盘代理（百度原画 / 夸克无限）回
+    /// `206 Partial Content` 时**不带 `Content-Range`，也不带
+    /// `Content-Length`**。mpv / ffmpeg 的 libcurl 收到这种 206 会认为
+    /// 「服务器支持 Range，但总长度未知」（`size=-1`）：
+    ///   · 百度原画 MP4（moov 在文件尾）：FFmpeg 读不到末尾 moov，报
+    ///     `moov atom not found` / `avformat_open_input() failed` → 无法播放；
+    ///   · 夸克 MKV（Cues 索引在文件尾）：mpv 拖动时按 `seekable=1` 去
+    ///     seek 到文件尾取索引，libcurl 因无 Content-Range 回
+    ///     `unexpected reply with offset -1` → 拖动直接卡死或 EOF。
+    /// 所以宿主代理在转发这种响应时，按客户端请求的区间补上真实的
+    /// `Content-Range: bytes a-b/total` 与 `Content-Length`（total 通过
+    /// 容器头里的 MP4 box / MKV EBML 长度算出，并缓存到本路由）。
+    ///
+    /// 带固定区间的 MPD/HLS 分片路由不需要探测（上游本身已有头）。
+    total_size: Arc<tokio::sync::Mutex<Option<u64>>>,
     /// 固定字节区间 `(start, end)`（含两端）。
     ///
     /// ## 为什么需要（这是拖动卡顿的根治点）
@@ -253,6 +271,7 @@ async fn put_route_ranged(
         Route {
             url: url.to_string(),
             headers: headers.clone(),
+            total_size: Arc::new(tokio::sync::Mutex::new(None)),
             fixed_range,
         },
     );
@@ -438,7 +457,14 @@ async fn serve_one(
             req = req.header("Range", format!("bytes={from}-{to}"));
         }
     } else if let Some(r) = &range {
-        req = req.header("Range", r.as_str());
+        // 夸克 CDN：开放区间会被限速到 0.1MB/s。把 `bytes=N-` 封口成有界区间
+        // （已知总长缓存就用它封到文件尾，否则封 64MiB）。
+        let known_total = *route.total_size.lock().await;
+        let bounded = bound_open_range(r, known_total);
+        if &bounded != r {
+            proxy_trace(&format!("  ^ 开放区间封口 {r} -> {bounded}（避开夸克开放式 Range 限速）"));
+        }
+        req = req.header("Range", bounded);
     }
     // `Accept: */*` 比浏览器的段请求头更不容易被 CDN 误判
     req = req.header("Accept", "*/*");
@@ -506,16 +532,52 @@ async fn serve_one(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let content_range = resp
+    let mut content_range = resp
         .headers()
         .get(reqwest::header::CONTENT_RANGE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let content_len = resp
+    let mut content_len = resp
         .headers()
         .get(reqwest::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok());
+    // 上游 206 带完整 `Content-Range: bytes a-b/total` 时顺手把总长写进路由缓存：
+    // 后续客户端发开放式 `bytes=offset-` 时，封口区间能直接封到文件尾（少一轮探测）。
+    if let Some(cr) = content_range.as_deref() {
+        if let Some(total) = parse_content_range_total(cr) {
+            if let Ok(mut slot) = route.total_size.try_lock() {
+                if slot.is_none() && total > 0 {
+                    *slot = Some(total);
+                }
+            }
+        }
+    }
+    // ── 网盘 JVM 代理的 206 缺 Content-Range / Content-Length ──
+    //
+    // 源里 `/proxy?do=pan` 返回的 206 只有 `Content-Type` 与
+    // `Access-Control-Allow-Origin`，既没有 `Content-Range` 也没有
+    // `Content-Length`。ffmpeg/libcurl 看到「206 但没区间头」会判成
+    // size=-1：百度原画 MP4 读不到文件尾 moov → `moov atom not found`；
+    // 夸克 MKV 拖动时按文件总长取尾部 Cues → 拿不到总长直接 EOF/卡死。
+    // 这里在宿主代理层补出真实的区间头（总长按容器头推算并缓存）。
+    if status.as_u16() == 206 && content_range.is_none() && route.fixed_range.is_none() {
+        if let Some((lo, hi)) = range.as_deref().and_then(parse_range_start) {
+            if let Some(total) = route_total_size(&http, &route).await {
+                if total > 0 && lo < total {
+                    let last = hi.min(total - 1);
+                    let len = last - lo + 1;
+                    content_range = Some(format!("bytes {lo}-{last}/{total}"));
+                    if content_len.is_none() {
+                        content_len = Some(len);
+                    }
+                    proxy_trace(&format!(
+                        "  ^ 补齐区间头 Content-Range: bytes {lo}-{last}/{total}（上游缺区间/长度）"
+                    ));
+                }
+            }
+        }
+    }
 
     let low = ctype.to_ascii_lowercase();
     let looks_hls = low.contains("mpegurl") || low.contains("m3u");
@@ -658,6 +720,222 @@ async fn serve_one(
     }
     let _ = stream.shutdown().await;
     Ok(())
+}
+
+/// 惰性取这条路由上游文件的总字节数（只对缺 `Content-Range` 的 206 调用）。
+async fn route_total_size(http: &Arc<reqwest::Client>, route: &Route) -> Option<u64> {
+    let mut cached = route.total_size.lock().await;
+    if let Some(total) = *cached {
+        return Some(total);
+    }
+    // 探测失败不写缓存：下次请求再试一次（上游网盘偶发抽风时能自愈）
+    let total = probe_container_total_size(http, &route.url, &route.headers).await?;
+    *cached = Some(total);
+    Some(total)
+}
+
+/// 向上游要文件开头一小段，按容器格式推算文件总字节数。
+///
+/// 目前认识两种网盘代理常见的容器：
+/// - MP4：解析顶层 box（ftyp/moov/mdat/…）；`mdat` 长度与随后的 `moov`
+///   长度相加即文件总长（百度原画就是 mdat + moov 的顺序）；
+/// - MKV：解析 EBML Header 后的 Segment 元素长度（夸克直链的 MKV）。
+async fn probe_container_total_size(
+    http: &Arc<reqwest::Client>,
+    url: &str,
+    headers: &HashMap<String, String>,
+) -> Option<u64> {
+    let head = fetch_upstream_range(http, url, headers, 0, 65535).await?;
+    let head = head.as_slice();
+    if head.len() >= 4 && head[..4] == [0x1a, 0x45, 0xdf, 0xa3] {
+        return parse_mkv_total(head);
+    }
+    if looks_like_mp4_head(head) {
+        // 解析开头的 box，找到 mdat 结束偏移后，再取 mdat 之后的 box 头
+        let mut off: u64 = 0;
+        let mut buf: Vec<u8> = head.to_vec();
+        let mut buf_off: u64 = 0;
+        let mut mdat_end: Option<u64> = None;
+        for _ in 0..16 {
+            let rel = (off - buf_off) as usize;
+            if rel + 8 > buf.len() {
+                // 需要更多头部数据（极小的文件时可能整个都已读完）
+                let more = fetch_upstream_range(http, url, headers, off, off + 65535).await?;
+                if more.len() < 8 {
+                    // 已经读到文件尾：若 mdat 是最后一个 box，它的结束位置就是总长
+                    return mdat_end;
+                }
+                buf = more;
+                buf_off = off;
+            }
+            let rel = (off - buf_off) as usize;
+            let (size, typ) = parse_mp4_box_header(&buf[rel..])?;
+            let payload_end = off.checked_add(mp4_box_total_size(size)?)?;
+            if typ == *b"moov" && mdat_end.is_some() {
+                // moov 在 mdat 之后（非 faststart，百度原画就是这种）：到此文件结束
+                return Some(payload_end);
+            }
+            if typ == *b"mdat" {
+                // mdat 很大，不能整段读；跳到它后面取下一个 box 头
+                if payload_end == off {
+                    return None;
+                }
+                off = payload_end;
+                mdat_end = Some(payload_end);
+                buf.clear();
+                buf_off = off;
+                continue;
+            }
+            off = payload_end;
+        }
+        return None;
+    }
+    None
+}
+
+/// 发一次上游 Range 请求并读回最多 `hi-lo+1` 字节。
+async fn fetch_upstream_range(
+    http: &Arc<reqwest::Client>,
+    url: &str,
+    headers: &HashMap<String, String>,
+    lo: u64,
+    hi: u64,
+) -> Option<Vec<u8>> {
+    let mut req = http
+        .get(url)
+        .header("Range", format!("bytes={lo}-{hi}"))
+        .header("Accept", "*/*");
+    for (k, v) in headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let resp = req.timeout(std::time::Duration::from_secs(30)).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let want = (hi.saturating_sub(lo).saturating_add(1)).min(65536) as usize;
+    let mut out = Vec::with_capacity(want.min(4096));
+    let mut stream = resp.bytes_stream();
+    while out.len() < want {
+        let chunk = stream.next().await?.ok()?;
+        if chunk.is_empty() {
+            break;
+        }
+        let take = (want - out.len()).min(chunk.len());
+        out.extend_from_slice(&chunk[..take]);
+    }
+    Some(out)
+}
+
+/// 开头几个字节像不像 MP4：第 4~8 字节是已知的 box 类型。
+fn looks_like_mp4_head(b: &[u8]) -> bool {
+    if b.len() < 8 {
+        return false;
+    }
+    let t = &b[4..8];
+    t == b"ftyp"
+        || t == b"styp"
+        || t == b"moov"
+        || t == b"mdat"
+        || t == b"free"
+        || t == b"wide"
+        || t == b"skip"
+}
+
+/// 解析一个 MP4 box 头：返回 (size 字段值, 类型)。`size` 为 0/1 时按 ISO 规范解释。
+fn parse_mp4_box_header(b: &[u8]) -> Option<(u64, [u8; 4])> {
+    if b.len() < 8 {
+        return None;
+    }
+    let size32 = u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as u64;
+    let typ = [b[4], b[5], b[6], b[7]];
+    let size = if size32 == 1 {
+        if b.len() < 16 {
+            return None;
+        }
+        u64::from_be_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]])
+    } else {
+        size32
+    };
+    Some((size, typ))
+}
+
+/// 把 box 的 size 字段换算为「整 box 占用字节数」；size=0 表示延伸到 EOF（未知）。
+fn mp4_box_total_size(size: u64) -> Option<u64> {
+    if size < 8 {
+        return None;
+    }
+    Some(size)
+}
+
+/// 解析 EBML 元素头：返回 (ID, 数据长度, 头部字节数)。
+fn ebml_element_id(b: &[u8], pos: usize) -> Option<(u32, usize)> {
+    let first = *b.get(pos)?;
+    let n = if first & 0x80 != 0 {
+        1
+    } else if first & 0x40 != 0 {
+        2
+    } else if first & 0x20 != 0 {
+        3
+    } else if first & 0x10 != 0 {
+        4
+    } else {
+        return None;
+    };
+    if pos + n > b.len() || n > 4 {
+        return None;
+    }
+    let mut v: u32 = 0;
+    for &x in &b[pos..pos + n] {
+        v = (v << 8) | x as u32;
+    }
+    Some((v, n))
+}
+
+/// 解析 EBML 数据长度 VINT：返回 (长度值, 宽度字节数, 是否未知长度)。
+fn ebml_data_size(b: &[u8], pos: usize) -> Option<(u64, usize, bool)> {
+    let first = *b.get(pos)?;
+    let mut n = 0usize;
+    let mut mask = 0x80u8;
+    while n < 8 && (first & mask) == 0 {
+        n += 1;
+        mask >>= 1;
+    }
+    if n >= 8 || pos + n + 1 > b.len() {
+        return None;
+    }
+    let width = n + 1;
+    let mut v: u64 = (first & (mask.wrapping_sub(1))) as u64;
+    for &x in &b[pos + 1..pos + width] {
+        v = (v << 8) | x as u64;
+    }
+    // width ∈ 1..=8 → 7*width ∈ 7..=56，不会溢出 u64
+    let all_ones = (1u64 << (7 * width)) - 1;
+    Some((v, width, v == all_ones))
+}
+
+/// 从 MKV 开头若干字节里算出文件总长：
+/// EBML Header 元素之后紧跟 Segment 元素，Segment 数据起点 + Segment 长度 = 文件尾。
+pub(crate) fn parse_mkv_total(b: &[u8]) -> Option<u64> {
+    // EBML Header: id 1A45DFA3
+    let (id, id_len) = ebml_element_id(b, 0)?;
+    if id != 0x1A45_DFA3 {
+        return None;
+    }
+    let (hdr_len, hdr_width, hdr_unknown) = ebml_data_size(b, id_len)?;
+    if hdr_unknown {
+        return None;
+    }
+    let seg_pos = id_len.checked_add(hdr_width)?.checked_add(usize::try_from(hdr_len).ok()?)?;
+    let (seg_id, seg_id_len) = ebml_element_id(b, seg_pos)?;
+    if seg_id != 0x1853_8067 {
+        return None;
+    }
+    let (seg_len, seg_width, seg_unknown) = ebml_data_size(b, seg_pos + seg_id_len)?;
+    if seg_unknown {
+        return None;
+    }
+    let seg_data_off = (seg_pos + seg_id_len + seg_width) as u64;
+    seg_data_off.checked_add(seg_len)
 }
 
 async fn write_error(stream: &mut TcpStream, msg: &str) -> Result<()> {
@@ -1095,6 +1373,8 @@ fn fnv1a(data: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::resolve_uri;
+    use std::collections::HashMap;
+    use std::sync::Arc;
 
     #[test]
     fn resolve_absolute_kept() {
@@ -1134,6 +1414,210 @@ mod tests {
             resolve_uri("http://127.0.0.1:8080/a/b.m3u8", "c.ts"),
             "http://127.0.0.1:8080/a/c.ts"
         );
+    }
+
+    /// 夸克《心诉》MKV 头实测字节（前 56 字节）：Segment 长 0x763c9bfd=1983683581，
+    /// 位于偏移 52，总长 = 1983683633。
+    #[test]
+    fn mkv_total_from_real_quark_header() {
+        let hex = "1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b6142878104428581021853806701000000763c9bfd114d9b74";
+        let mut b = Vec::new();
+        for i in (0..hex.len()).step_by(2) {
+            b.push(u8::from_str_radix(&hex[i..i + 2], 16).unwrap());
+        }
+        assert_eq!(super::parse_mkv_total(&b), Some(1_983_683_633));
+    }
+
+    #[test]
+    fn mkv_unknown_segment_length_returns_none() {
+        // EBML header + Segment，长度字段写成全 1（未知长度流）
+        let mut b = vec![0x1a, 0x45, 0xdf, 0xa3, 0x80];
+        b.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(super::parse_mkv_total(&b), None);
+    }
+
+    #[test]
+    fn mp4_box_header_handles_extended_size() {
+        // size=1 → 真实 64 位大小在 8..16
+        let mut b = vec![0, 0, 0, 1, b'm', b'd', b'a', b't'];
+        b.extend_from_slice(&1_314_585_995u64.to_be_bytes());
+        let (size, typ) = super::parse_mp4_box_header(&b).unwrap();
+        assert_eq!(typ, *b"mdat");
+        assert_eq!(size, 1_314_585_995);
+    }
+
+    #[test]
+    fn mp4_box_header_handles_regular_size() {
+        // 百度原画实测 moov box 头：size=2328500=0x002387B4
+        let mut b = vec![0x00, 0x23, 0x87, 0xB4, b'm', b'o', b'o', b'v'];
+        b.extend_from_slice(&[0u8; 8]);
+        let (size, typ) = super::parse_mp4_box_header(&b).unwrap();
+        assert_eq!(typ, *b"moov");
+        assert_eq!(size, 2_328_500);
+        assert_eq!(super::mp4_box_total_size(size), Some(2_328_500));
+    }
+
+    #[test]
+    fn mp4_head_detects_ftyp_but_not_arbitrary_binary() {
+        assert!(super::looks_like_mp4_head(b"\x00\x00\x00\x18ftypisom"));
+        assert!(!super::looks_like_mp4_head(b"hello world"));
+        assert!(!super::looks_like_mp4_head(b"\x1a\x45\xdf\xa3\x01\x02\x03\x04"));
+    }
+
+    // ── 真实链路：宿主 StreamProxy 面对「206 但无 Content-Range」的上游 ──
+    //
+    // 用一个本地 TCP 假源模拟 JVM 网盘代理：只回 206 + body，不带任何区间长度头。
+    // 然后走完整的 StreamProxy::route → HTTP 请求到宿主代理，验证：
+    //   1. 宿主回给播放器的响应带上了正确的 Content-Range/Content-Length；
+    //   2. 总长度来自容器头（MKV / MP4）且被缓存（假源只收到一次范围探测）；
+    //   3. 原来就带 Content-Range 的上游不被改写。
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+    async fn fake_upstream(body: Vec<u8>, with_range_headers: bool) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits2 = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else { break };
+                let body = body.clone();
+                let hits: Arc<std::sync::atomic::AtomicUsize> = hits2.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = tokio::io::AsyncReadExt::read(&mut s, &mut buf).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let range = head
+                        .lines()
+                        .find(|l| l.to_ascii_lowercase().starts_with("range:"))
+                        .and_then(|l| l.split_once(':'))
+                        .map(|(_, v)| v.trim().to_string())
+                        .unwrap_or_default();
+                    // 只对数据请求计数（不计探测头本身以外的 GET 都计）
+                    hits.fetch_add(1, AtomicOrdering::SeqCst);
+                    let (lo, hi) = if let Some(r) = range.strip_prefix("bytes=") {
+                        let (a, b) = r.split_once('-').unwrap_or(("0", ""));
+                        let lo: usize = a.trim().parse().unwrap_or(0);
+                        let hi: usize = if b.trim().is_empty() {
+                            body.len().saturating_sub(1)
+                        } else {
+                            b.trim().parse::<usize>().unwrap_or(usize::MAX).min(body.len().saturating_sub(1))
+                        };
+                        (lo.min(body.len()), hi)
+                    } else {
+                        (0, body.len().saturating_sub(1))
+                    };
+                    let slice = if lo <= hi && lo < body.len() { &body[lo..=hi] } else { &[][..] };
+                    let mut h = if with_range_headers {
+                        format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes {lo}-{hi}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len(),
+                            slice.len()
+                        )
+                    } else {
+                        // 模拟 JVM 网盘代理：没有 Content-Range / Content-Length
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: application/oct-stream\r\nConnection: close\r\n\r\n".to_string()
+                    };
+                    let _ = tokio::io::AsyncWriteExt::write_all(&mut s, h.as_bytes()).await;
+                    let _ = tokio::io::AsyncWriteExt::write_all(&mut s, slice).await;
+                    let _ = tokio::io::AsyncWriteExt::shutdown(&mut s).await;
+                });
+            }
+        });
+        (format!("http://127.0.0.1:{port}/proxy?do=pan&site=mock"), hits)
+    }
+
+    async fn host_get(local: &str, range: Option<&str>) -> String {
+        let addr = local.split("://").nth(1).unwrap().split('/').next().unwrap();
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let path = format!("/{}", local.split("://").nth(1).unwrap().split_once('/').unwrap().1);
+        let mut req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+        if let Some(r) = range {
+            req.push_str(&format!("Range: {r}\r\n"));
+        }
+        req.push_str("\r\n");
+        tokio::io::AsyncWriteExt::write_all(&mut s, req.as_bytes()).await.unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let _ = tokio::io::AsyncReadExt::read_to_end(&mut s, &mut out).await.unwrap();
+        String::from_utf8_lossy(&out).to_string()
+    }
+
+    #[tokio::test]
+    async fn host_proxy_synthesizes_content_range_for_mkv_without_headers() {
+        // 构造一个「带真实 MKV EBML 头」体：头 52 字节 + Segment，声明总长 T
+        let mut body = Vec::new();
+        let hex = "1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b61428781044285810218538067";
+        for i in (0..hex.len()).step_by(2) {
+            body.push(u8::from_str_radix(&hex[i..i + 2], 16).unwrap());
+        }
+        // 让 Segment 长度表示「从偏移 52 到 52+T-1」，总长 T=100000
+        let total: u64 = 100_000;
+        let seg_len = total - 52;
+        body.extend_from_slice(&(seg_len | 0x0100_0000_0000_0000).to_be_bytes()); // 8 字节 VINT
+        body.resize(total as usize, 0x5a);
+        let (url, _hits) = fake_upstream(body, false).await;
+        let http = Arc::new(reqwest::Client::builder().build().unwrap());
+        let proxy = super::StreamProxy::new(http);
+        let local = proxy.route(&url, &HashMap::new()).await.unwrap();
+        // 播放起始：bytes=0-
+        let r0 = host_get(&local, Some("bytes=0-")).await;
+        let head = r0.split("\r\n\r\n").next().unwrap();
+        assert!(head.contains("206"), "应透传 206：{head}");
+        assert!(head.contains("Content-Range: bytes 0-99999/100000"), "缺区间头：{head}");
+        assert!(head.contains("Content-Length: 100000"), "缺长度：{head}");
+        // 拖动到中段：bytes=50000-50099
+        let r1 = host_get(&local, Some("bytes=50000-50099")).await;
+        let head1 = r1.split("\r\n\r\n").next().unwrap();
+        assert!(head1.contains("Content-Range: bytes 50000-50099/100000"), "{head1}");
+        assert!(head1.contains("Content-Length: 100"), "{head1}");
+        // 无限结尾：bytes=90000-
+        let r2 = host_get(&local, Some("bytes=90000-")).await;
+        let head2 = r2.split("\r\n\r\n").next().unwrap();
+        assert!(head2.contains("Content-Range: bytes 90000-99999/100000"), "{head2}");
+        assert!(head2.contains("Content-Length: 10000"), "{head2}");
+    }
+
+    #[tokio::test]
+    async fn host_proxy_synthesizes_total_for_mp4_moov_at_end() {
+        // 构造 mdat 在前的 MP4：ftyp(24) + free(8) + mdat(大) + moov(小)，总长 T
+        let total: usize = 300_000;
+        let mdat_start = 32usize;
+        let mdat_size = 200_000u32;
+        let moov_start = mdat_start + mdat_size as usize;
+        let moov_size = (total - moov_start) as u32;
+        let mut body = vec![0u8; total];
+        body[..8].copy_from_slice(&[0, 0, 0, 0x18, b'f', b't', b'y', b'p']);
+        body[8..12].copy_from_slice(b"isom");
+        body[24..28].copy_from_slice(&[0, 0, 0, 8]);
+        body[28..32].copy_from_slice(b"free");
+        body[mdat_start..mdat_start + 4].copy_from_slice(&mdat_size.to_be_bytes());
+        body[mdat_start + 4..mdat_start + 8].copy_from_slice(b"mdat");
+        body[moov_start..moov_start + 4].copy_from_slice(&moov_size.to_be_bytes());
+        body[moov_start + 4..moov_start + 8].copy_from_slice(b"moov");
+        let (url, _hits) = fake_upstream(body, false).await;
+        let http = Arc::new(reqwest::Client::builder().build().unwrap());
+        let proxy = super::StreamProxy::new(http);
+        let local = proxy.route(&url, &HashMap::new()).await.unwrap();
+        let r = host_get(&local, Some("bytes=0-")).await;
+        let head = r.split("\r\n\r\n").next().unwrap();
+        assert!(head.contains(&format!("Content-Range: bytes 0-{}/{total}", total - 1)), "缺区间头：{head}");
+        assert!(head.contains(&format!("Content-Length: {total}")), "缺长度：{head}");
+    }
+
+    #[tokio::test]
+    async fn host_proxy_keeps_upstream_content_range_when_present() {
+        // 上游已经给出真实 Content-Range/Content-Length 时原样透传，不重新探测
+        let body = vec![0xab; 4096];
+        let (url, hits) = fake_upstream(body, true).await;
+        let http = Arc::new(reqwest::Client::builder().build().unwrap());
+        let proxy = super::StreamProxy::new(http);
+        let local = proxy.route(&url, &HashMap::new()).await.unwrap();
+        let r = host_get(&local, Some("bytes=1000-1999")).await;
+        let head = r.split("\r\n\r\n").next().unwrap();
+        assert!(head.contains("Content-Range: bytes 1000-1999/4096"), "{head}");
+        assert!(head.contains("Content-Length: 1000"), "{head}");
+        // 只应有一次上游请求（没有多余的容器探测）
+        assert_eq!(hits.load(AtomicOrdering::SeqCst), 1);
     }
 }
 
@@ -1344,6 +1828,39 @@ pub mod once_cell_lite {
     }
 }
 
+/// 夸克 CDN `drive.quark.cn` 对**开放式 Range**（`bytes=0-` / `bytes=N-`）限速到
+/// ~0.1 MB/s（实测 2026-12-22 晚：同一 URL 开放区间 0.09–0.10 MB/s，改成
+/// `bytes=0-41943039` 这类封口区间立刻 2–6 MB/s）。Chromium `<video>` 与
+/// mpv/libcurl 起播/拖动时发的都是开放区间，所以宿主代理在转发前把它**封口**
+/// 成 `[lo, lo+CHUNK-1]`（CHUNK=64 MiB；已知总长时再封到文件尾），客户端仍收到
+/// `206 Content-Range: bytes lo-末/总长`，可继续按需再发下一段。
+const OPEN_RANGE_CHUNK: u64 = 64 * 1024 * 1024;
+
+/// 把客户端给的 `Range` 改写成有界区间：保留起点，把缺失的终点封成
+/// `lo + OPEN_RANGE_CHUNK - 1`（已知总长 total 时封到 total-1）。
+/// 仅对「open-ended」区间（`bytes=N-`）生效；已带终点或格式不认识的原样返回。
+fn bound_open_range(range: &str, total: Option<u64>) -> String {
+    let r = range.trim();
+    let (lo, hi) = match parse_range_start(r) {
+        Some(v) => v,
+        None => return r.to_string(),
+    };
+    if hi != u64::MAX {
+        return r.to_string();
+    }
+    let mut last = lo.saturating_add(OPEN_RANGE_CHUNK - 1);
+    if let Some(t) = total {
+        if t > 0 {
+            last = last.min(t.saturating_sub(1));
+            if last < lo {
+                // 客户端起点已越过已知总长：维持合法区间，交给上游按越界处理。
+                last = lo;
+            }
+        }
+    }
+    format!("bytes={lo}-{last}")
+}
+
 /// 从 `bytes=123-456` 里取出 (123, 456)；没写尾就取一个很大的上界。
 fn parse_range_start(v: &str) -> Option<(u64, u64)> {
     let v = v.trim();
@@ -1356,4 +1873,45 @@ fn parse_range_start(v: &str) -> Option<(u64, u64)> {
         b.trim().parse().ok()?
     };
     Some((lo, hi))
+}
+
+/// 从 `bytes 0-1023/1983683665` 取总长；`*` 或格式不对返回 None。
+fn parse_content_range_total(cr: &str) -> Option<u64> {
+    let (_, tail) = cr.trim().split_once('/')?;
+    let t = tail.trim();
+    if t.is_empty() || t == "*" {
+        return None;
+    }
+    t.parse::<u64>().ok()
+}
+
+#[cfg(test)]
+mod open_range_tests {
+    use super::bound_open_range;
+    use super::parse_content_range_total;
+    use super::OPEN_RANGE_CHUNK;
+
+    #[test]
+    fn 开放区间封口成有界_避免夸克开放区间限速() {
+        assert_eq!(bound_open_range("bytes=0-", None), format!("bytes=0-{}", OPEN_RANGE_CHUNK - 1));
+        assert_eq!(bound_open_range("bytes=100000000-", None), format!("bytes=100000000-{}", 100000000 + OPEN_RANGE_CHUNK - 1));
+        // 已知总长时封到文件尾，不多要
+        assert_eq!(bound_open_range("bytes=0-", Some(1000)), "bytes=0-999");
+        assert_eq!(bound_open_range("bytes=1000-", Some(1000)), "bytes=1000-1000");
+    }
+
+    #[test]
+    fn 已封口区间和非_range原样返回() {
+        assert_eq!(bound_open_range("bytes=0-1023", None), "bytes=0-1023");
+        assert_eq!(bound_open_range("bytes=0-1023", Some(100)), "bytes=0-1023");
+        assert_eq!(bound_open_range("", None), "");
+        assert_eq!(bound_open_range("garbage", None), "garbage");
+    }
+
+    #[test]
+    fn 解析_content_range总长() {
+        assert_eq!(parse_content_range_total("bytes 0-1023/1983683665"), Some(1983683665));
+        assert_eq!(parse_content_range_total("bytes 0-1/*"), None);
+        assert_eq!(parse_content_range_total("nope"), None);
+    }
 }

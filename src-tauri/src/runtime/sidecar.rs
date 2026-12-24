@@ -201,6 +201,9 @@ impl Sidecar {
                     } else {
                         LogLevel::Debug
                     };
+                    // 百度分享上下文捕获：jar 解析详情时会打出 `url:https://pan.baidu.com/s/<short>?pwd=<pwd>`，
+                    // 宿主的「百度无限」免转存直连（签名 share/list 取 dlink）需要 short+pwd。
+                    crate::pan_cloud::record_share_line(&line);
                     log_line(lv, &name, &truncate(&line, 500));
                 }
             });

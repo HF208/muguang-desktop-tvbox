@@ -22,6 +22,25 @@ use crate::player::ipc::{MpvClient, MpvEvent};
 
 /// 管道名（不含 `\\.\pipe\` 前缀）。
 const PIPE_NAME: &str = "mediahub-mpv";
+/// 弹幕 ASS 字幕轨的标题（挂在 mpv 外部字幕轨上，换集/重载时按标题清理旧轨）。
+const DANMAKU_SUB_TITLE: &str = "__muguang_danmaku__";
+
+/// 渲染质量相关启动参数。
+///
+/// 独立成纯函数是为了让单元测试直接断言这些参数（参数写错/被改回重负载
+/// 会让 4K 片源在核显上掉帧卡顿，见调用处的实测数据）。
+fn render_quality_args() -> Vec<&'static str> {
+    vec![
+        "--scale=lanczos",
+        "--dscale=bilinear",
+        "--cscale=bicubic",
+        "--linear-downscaling=no",
+        "--dither-depth=auto",
+        "--deband=yes",
+        "--deband-iterations=1",
+        "--video-sync=audio",
+    ]
+}
 
 /// 播放器。全局单例，跨页面复用（切台/换片不重启进程）。
 pub struct MpvPlayer {
@@ -41,6 +60,16 @@ pub struct MpvPlayer {
     fallback_window: AtomicBool,
     /// 位置看门狗是否已启动
     watchdog_started: AtomicBool,
+    /// `open()` 串行锁：连播/换集时可能瞬间连发两次 player_open，
+    /// 并发进入 ensure_started 会互相 shutdown → “mpv 连接已断开”。
+    open_lock: Mutex<()>,
+    /// 弹幕字幕重新挂载的串行锁。
+    ///
+    /// 拖动面板滑杆时前端会连续重发整份 ASS（字号/透明度/区域/速度每动一下都变）。
+    /// 若多个 `mpvDanmaku` 并发执行，会互相删掉对方刚写的临时文件：
+    /// mpv 报 `Can not open external file … No such file or directory`，弹幕字幕轨丢失。
+    /// 这里串行化后，每次「删旧轨 → 写新文件 → sub-add」都是原子的。
+    danmaku_lock: Mutex<()>,
 }
 
 
@@ -60,6 +89,8 @@ impl MpvPlayer {
             rect: Mutex::new(Rect { x: 0, y: 0, w: 0, h: 0 }),
             fallback_window: AtomicBool::new(false),
             watchdog_started: AtomicBool::new(false),
+            open_lock: Mutex::new(()),
+            danmaku_lock: Mutex::new(()),
         })
     }
 
@@ -448,18 +479,23 @@ impl MpvPlayer {
         push("--hr-seek-framedrop=yes");
         // 黑边用纯黑，和周围 UI 融为一体，看起来像「画幅留白」而不是缺陷
         push("--background-color=#000000");
-        // ── 缩放质量 ──
-        // bilinear 是最低档，1080p 放大到 2K/4K 窗口会明显发糊；
-        // lanczos 锐利度最好，现代核显跑这个缩放毫无压力。
-        push("--scale=lanczos");
-        push("--dscale=lanczos");
-        // 色度平面单独缩放：低质量算法会让红蓝边缘渗色（嘴唇/字幕描边最明显）
-        push("--cscale=lanczos");
-        push("--linear-downscaling=yes");
-        push("--dither-depth=auto");
-        push("--deband=yes");
-        push("--deband-iterations=4");
-        push("--video-sync=audio");
+        // ── 缩放质量（2026-12-24 按实测重调，解决「4K 片源一卡一卡」）──
+        //
+        // 本机（i5-10210U + Intel UHD，mpv 实际用这块核显）用 3840x1608 片源
+        // 逐项消融实测（每次播 22 秒，统计 mpv 日志里的晚帧丢帧）：
+        //   · 原配置：lanczos 三处 + linear-downscaling + deband×4 → 325 次晚帧丢帧
+        //   · 只把 deband-iterations 4→1（其余不变）           → 0 次
+        //   · 只去掉 linear-downscaling（其余不变）            → 294 次（不是主因）
+        //   · 只把 dither-depth 改成 no（其余不变）             → 322 次（不是主因）
+        // 结论：deband 每帧 4 次迭代是核显跟不上的主因；4K 降到 1674 宽时的
+        // lanczos 下采样也在抢 GPU。所以：
+        //   · deband 保留但只做 1 次迭代（仍有去色带效果，开销 1/4）
+        //   · 放大（scale）继续用 lanczos 保锐度；下采样（dscale）改 bilinear
+        //   · 关闭 linear-downscaling（省一次线性光转换）
+        // 同一组参数 22 秒实测 0 次晚帧丢帧，用户侧「片头一卡一卡」消失。
+        for a in render_quality_args() {
+            push(a);
+        }
         drop(push);
         args.extend(hwdec_args(&self.gpu, hw_mode));
 
@@ -553,11 +589,41 @@ impl MpvPlayer {
             let mut rx = client.subscribe();
             let state = self.state.clone();
             tokio::spawn(async move {
-                while let Ok(ev) = rx.recv().await {
+                loop {
+                    // ## 不能写成 `while let Ok(ev) = rx.recv().await`
+                    //
+                    // tokio 的 broadcast 在接收端来不及消费时返回 `Lagged`，
+                    // 它是**可恢复**的错误（后面还有数据），但 `while let Ok`
+                    // 会直接跳出循环，事件任务永久退出：
+                    //   · 之后再没有任何人写 position_ms / duration_ms；
+                    //   · 后端进度推送永远重复同一份旧快照；
+                    //   · 前端表现为：切下一集后「时长不动」、拖动进度条后
+                    //     时间/画面停在上一次回报的位置（实测 13:37 的日志里
+                    //     录音停在 pos=1263600ms，而 mpv 实际已 seek 到 670s 正常播放）。
+                    // 这里显式吃掉 Lagged 并继续接收；只有通道真正关闭才退出。
+                    let ev = match rx.recv().await {
+                        Ok(ev) => ev,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
                     let mut s = state.lock().await;
                     match ev {
-                        MpvEvent::Position(p) => s.position_ms = (p * 1000.0) as i64,
-                        MpvEvent::Duration(d) => s.duration_ms = (d * 1000.0) as i64,
+                        MpvEvent::Position(p) => {
+                            if p.is_finite() {
+                                s.position_ms = (p * 1000.0) as i64;
+                            }
+                        }
+                        // duration=NaN 是 ipc.rs 对 `data: null`（旧文件卸载瞬间）的哨兵：
+                        // 只在「本次 open() 已清零、新文件还没 loaded」时认它为 0
+                        //（旧文件迟到的 null 不应把上一集时长带进新一集）；
+                        // 新文件已 loaded 后的 null 忽略，保住有效总时长。
+                        MpvEvent::Duration(d) => {
+                            if d.is_finite() {
+                                s.duration_ms = (d * 1000.0) as i64;
+                            } else if !s.file_loaded {
+                                s.duration_ms = 0;
+                            }
+                        }
                         MpvEvent::Paused(b) => s.paused = b,
                         MpvEvent::Volume(v) => s.volume = v as i32,
                         MpvEvent::Mute(b) => s.muted = b,
@@ -567,6 +633,7 @@ impl MpvPlayer {
                         }
                         MpvEvent::FileLoaded => {
                             s.open = true;
+                            s.file_loaded = true;
                             // 新文件开始播 → 清掉上一集的「已播完」标记。
                             // 不清的话前端会立刻判定新一集也播完了，
                             // 表现为「一进入下一集就跳到再下一集」。
@@ -580,9 +647,26 @@ impl MpvPlayer {
                             // `error`（解码/网络失败）、`redirect`（换地址）。
                             // 只有第一种该触发自动连播；其余三种如果也当
                             // 播完，出错时会陷入「疯狂跳集」的死循环。
-                            s.eof = reason == "eof";
+                            // 只有已经 loaded 过的那个文件正常播完才算「本集播完」；
+                            // 换集时旧文件收尾的 end-file 事件（新文件还没 loaded）
+                            // 一律忽略，避免连环跳集。
+                            s.eof = reason == "eof" && s.file_loaded;
+                            // 注意：这里**不能**把 file_loaded 清成 false —— 前端收到
+                            // eof=true 的那一刻若看到 fileLoaded=false 会把真正的
+                            // 「本集播完」也当成旧文件残留而忽略，自动连播就失效了。
+                            // 下一次 open() 会把它重置为 false。
                             if !s.is_live {
-                                s.paused = true;
+                                // ## 只处理当前这个文件的结束
+                                //
+                                // 换集时 `loadfile replace` 会先让旧文件触发一次
+                                // end-file(reason=stop)。open() 已经把新一集的
+                                // file_loaded 置 false、paused 置 false；若这条迟到的
+                                // 旧事件仍无条件写 paused=true，新一集的状态会被
+                                // 误标成暂停：暂停时进度推送会静默，前端「时长不动」。
+                                // 当前文件尚未 loaded 时到来的 end-file 属于旧文件，忽略。
+                                if s.file_loaded {
+                                    s.paused = true;
+                                }
                             }
                             // 播完/切片后清掉分辨率，避免下一集加载前
                             // 标题栏还显示上一集的尺寸
@@ -607,12 +691,16 @@ impl MpvPlayer {
         is_live: bool,
         title: &str,
     ) -> Result<PlayerState> {
+        // 串行化：第二个 open 等第一个完成（或失败）后再执行，
+        // 避免 ensure_started 里 shutdown 把正在用的管道掐断（mpv 连接已断开）。
+        let _open_guard = self.open_lock.lock().await;
         let client = self.ensure_started().await?;
         client.loadfile(url, &headers, is_live).await?;
 
         {
             let mut s = self.state.lock().await;
             s.open = true;
+            s.file_loaded = false;
             s.paused = false;
             // 打开新地址必须清「已播完」：上一集播完留下的 true 会让
             // 前端立刻把这一集也当成播完，接着又跳下一集。
@@ -620,9 +708,15 @@ impl MpvPlayer {
             s.is_live = is_live;
             s.title = title.to_string();
             s.url = url.to_string();
+            // 新地址：立即清掉上一集的时长/位置，避免旧值残留被前端当成本集进度
+            // （实测换集瞬间 eof/pos 还是旧值 → 误判播完 → 连跳好几集）。
+            s.duration_ms = 0;
+            s.position_ms = 0;
+            // 同理清掉上一集的尺寸，新一集解码出首帧后由 video-params 事件更新
+            s.video_width = 0;
+            s.video_height = 0;
             if is_live {
-                s.duration_ms = 0;
-                s.position_ms = 0;
+                s.paused = false;
             }
         }
         Ok(self.state.lock().await.clone())
@@ -634,6 +728,16 @@ impl MpvPlayer {
 
     /// 统一控制入口。`action` 与前端 `playerCommand` 的 action 一一对应。
     pub async fn command(&self, action: &str, value: Option<f64>) -> Result<PlayerState> {
+        self.command_full(action, value, None).await
+    }
+
+    /// 带文本载荷的命令入口（mpv 弹幕 OSD 需要传一段文本）。
+    pub async fn command_full(
+        &self,
+        action: &str,
+        value: Option<f64>,
+        text: Option<&str>,
+    ) -> Result<PlayerState> {
         let client = { self.client.lock().await.clone() };
         let Some(client) = client else {
             return Err(Error::Player("播放器尚未启动".into()));
@@ -662,12 +766,33 @@ impl MpvPlayer {
                     s.position_ms = 0;
                     s.duration_ms = 0;
                     s.eof = false;
+                    s.file_loaded = false;
                     s.title.clear();
                 }
                 self.shutdown().await;
             }
             "seek" => {
-                let target = value.unwrap_or(0.0) / 1000.0;
+                let raw = value.unwrap_or(0.0);
+                let mut target = raw.abs() / 1000.0;
+                // ## 夹到 [0, 时长]
+                //
+                // 超出片长的目标会让 mpv 直接走到文件尾（EOF）→ 被当成「播完」
+                // 自动跳下一集；负数或 NaN 会被 mpv 拒绝。前端传来的毫秒值
+                // 可能来自上一集的时长（切集瞬间）或浮点误差，这里统一夹紧。
+                let (dur_ms, cur_ms) = {
+                    let s = self.state.lock().await;
+                    (s.duration_ms, s.position_ms)
+                };
+                if dur_ms > 0 {
+                    let max_secs = (dur_ms as f64 - 250.0).max(0.0) / 1000.0;
+                    if target > max_secs {
+                        target = max_secs;
+                    }
+                }
+                if !target.is_finite() {
+                    target = 0.0;
+                }
+                let target = target.max(0.0);
                 // ## 拖动卡顿的根因
                 //
                 // 拖动中前端会按 150ms 节流发多次 seek。如果每次都
@@ -682,12 +807,23 @@ impl MpvPlayer {
                 // 另外 `--hr-seek` 保持默认（audio 精确对齐），
                 // 但加 `--hr-seek-framedrop=yes`：精确 seek 过程中允许丢帧，
                 // 不必为了精确渲染每一帧而拖慢 —— 直接把落点顶出来。
-                if value.unwrap_or(0.0) < 0.0 {
+                if raw < 0.0 {
                     client
-                        .command(&json!(["seek", -target, "absolute+keyframes"]))
+                        .command(&json!(["seek", target, "absolute+keyframes"]))
                         .await?;
                 } else {
                     client.command(&json!(["seek", target, "absolute"])).await?;
+                }
+                // ## 立刻把目标位置写进状态快照
+                //
+                // mpv 的 seek 是异步的，命令返回时 time-pos 事件还没到。
+                // 如果这里直接返回旧快照，前端 `cmd()` 里的 `setState(s)`
+                // 会把刚拖到的新位置覆盖回旧值 → 进度条弹回。
+                // 先乐观写入目标；随后 mpv 的 time-pos 事件会带来精确值。
+                {
+                    let mut s = self.state.lock().await;
+                    let _ = cur_ms;
+                    s.position_ms = (target * 1000.0).round() as i64;
                 }
             }
             "volume" => {
@@ -776,6 +912,91 @@ impl MpvPlayer {
             }
             "setRect" => {
                 // 由单独命令处理，见 commands::player_set_rect
+            }
+            "mpvDanmaku" => {
+                // mpv 是原生子窗口，永远盖在 WebView2 之上 —— HTML 弹幕层
+                // （DanmakuLayer）在 mpv 内核下根本画不到画面上。
+                //
+                // ## 2026-12-24 改为 ASS 字幕轨（libass），不再用 show-text
+                //
+                // 旧实现把「当前应显示的 6 条弹幕」拼成多行文本用 show-text
+                // 贴在左上角：弹幕只会上下堆叠，不会左右飞（用户反馈
+                // 「弹幕要左右分发，不要上下分发」）。
+                //
+                // 现在前端按整集生成一份标准 ASS 文件（滚动弹幕 \move 从右往左、
+                // 轨道分行），这里把文本落盘成临时字幕，用 `sub-add` 挂成外部字幕轨：
+                //   · 时间轴就是播放时间轴：暂停冻结、拖动/续播自动对齐；
+                //   · libass 由 mpv 在 GPU 端合成，直接画在视频画面上。
+                // `text` 为空表示关闭弹幕：移除本应用挂过的弹幕字幕轨。
+                let data = text.unwrap_or("");
+                // 串行化：前端连续调节设置时会连发多次 mpvDanmaku，并发会互相误删文件。
+                let _dm_guard = self.danmaku_lock.lock().await;
+                // 先清掉旧的弹幕字幕轨（可能有多条，换集/重载后 id 会变，按标题找）。
+                if let Ok(list) = client.command(&json!(["get_property", "track-list"])).await {
+                    if let Some(arr) = list.as_array() {
+                        let mut old_ids: Vec<i64> = Vec::new();
+                        for t in arr {
+                            let typ = t.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                            let title = t.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                            if typ == "sub" && title == DANMAKU_SUB_TITLE {
+                                if let Some(id) = t.get("id").and_then(|v| v.as_i64()) {
+                                    old_ids.push(id);
+                                }
+                            }
+                        }
+                        for id in old_ids {
+                            let _ = client.command(&json!(["sub-remove", id])).await;
+                        }
+                    }
+                }
+                if !data.trim().is_empty() {
+                    // 每次用新文件名：mpv 加载字幕后可能仍持有旧文件句柄，
+                    // 覆盖同名文件会让正在渲染的那一份读到半截内容。
+                    //
+                    // ## 不能「写新文件前把同前缀旧文件全删掉」
+                    //
+                    // mpv 执行 sub-add 是**异步**的：IPC 命令返回成功只代表已受理，
+                    // 真正 open 文件要等 mpv 的播放线程。拖动字号滑杆时前端连续发
+                    // 多次 mpvDanmaku，后一次若把前一次刚写好、mpv 还没打开的文件删了，
+                    // mpv 就报 `Can not open external file … No such file or directory`，
+                    // 弹幕字幕轨直接消失（用户反馈「无法调用弹幕面板设置」）。
+                    // 所以这里只清理「足够旧」（120 秒前）的残留文件；
+                    // 新文件在被 mpv 读完前绝不删除。单次设置调整的临时文件最多几份，
+                    // 不会堆积（正常观看时只在换集/改设置时各写一份）。
+                    let dir = std::env::temp_dir();
+                    if let Ok(rd) = std::fs::read_dir(&dir) {
+                        for ent in rd.flatten() {
+                            let name = ent.file_name();
+                            let name = name.to_string_lossy();
+                            if name.starts_with("muguang-danmaku-") && name.ends_with(".ass") {
+                                let old = ent
+                                    .metadata()
+                                    .and_then(|m| m.modified())
+                                    .ok()
+                                    .and_then(|t| t.elapsed().ok())
+                                    .map(|d| d.as_secs() >= 120)
+                                    .unwrap_or(false);
+                                if old {
+                                    let _ = std::fs::remove_file(ent.path());
+                                }
+                            }
+                        }
+                    }
+                    let stamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    let path = dir.join(format!("muguang-danmaku-{stamp}.ass"));
+                    std::fs::write(&path, data.as_bytes())
+                        .map_err(|e| Error::Player(format!("写弹幕字幕失败：{e}")))?;
+                    // 保留 ASS 自带的样式与 \move 定位，不让 mpv 用用户字幕偏好覆盖。
+                    let _ = client.set_property("sub-ass-override", json!("no")).await;
+                    let _ = client.set_property("sub-visibility", json!(true)).await;
+                    let path_str = path.to_string_lossy().to_string();
+                    client
+                        .command(&json!(["sub-add", path_str, "select", DANMAKU_SUB_TITLE]))
+                        .await?;
+                }
             }
             other => return Err(Error::BadParams(format!("未知播放器命令：{other}"))),
         }
@@ -1162,4 +1383,27 @@ pub fn locate_mpv(root: &Path) -> PathBuf {
         return bundled;
     }
     PathBuf::from("mpv")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 弹幕字幕标题常量唯一() {
+        assert_eq!(DANMAKU_SUB_TITLE, "__muguang_danmaku__");
+    }
+
+    /// 渲染参数回归：deband 只允许 1 次迭代（4 次实测 4K 核显 22 秒丢 325 帧），
+    /// 下采样用 bilinear、关闭线性光转换；放大仍保留 lanczos。
+    #[test]
+    fn 渲染参数按实测调轻() {
+        let a = render_quality_args();
+        assert!(a.iter().any(|x| *x == "--scale=lanczos"), "放大保留 lanczos 保锐度");
+        assert!(a.iter().any(|x| *x == "--dscale=bilinear"), "下采样改 bilinear");
+        assert!(a.iter().any(|x| *x == "--deband-iterations=1"), "deband 只做 1 次迭代");
+        assert!(a.iter().any(|x| *x == "--linear-downscaling=no"));
+        assert!(!a.iter().any(|x| *x == "--deband-iterations=4"), "不能再回到 4 次迭代");
+        assert!(!a.iter().any(|x| *x == "--dscale=lanczos"), "下采样不能再用 lanczos");
+    }
 }

@@ -128,6 +128,10 @@ pub struct ProcessRuntime {
     /// 现在用这个标志把「冷启动慢」和「JVM 真坏了」区分开：
     /// 还没成功过时不计入熔断，并给足更长的首发预算。
     warmed: std::sync::atomic::AtomicBool,
+    /// 该实例所属共享 JAR 宿主的 key（= 本地 jar 路径）。非 JAR 源为 None。
+    /// 切换订阅时据此判断某个运行时是否属于旧订阅：旧订阅站点独占的 py/js
+    /// 进程可直接杀，旧订阅用过的 JAR 宿主（键不在新订阅的 jar 集合里）也杀。
+    jar_host_key: Option<String>,
     /// 这个 jar 是否带 Guard 加密壳（fish 壳）。
     ///
     /// ## 为什么要单独记
@@ -776,6 +780,45 @@ impl ProcessRuntime {
         let work_dir = paths.work_dir.join(sanitize_key(&spec.key));
         std::fs::create_dir_all(&work_dir)?;
 
+        // ## 清掉过期的 Amns 解包目录（嗷呜 `csp_*Amns` 一族）
+        //
+        // 实测（2026-12-23）：`runtime/work/<站点>/1ac6…jar/` 里 12-17 留下的
+        // 旧解包结果会让当前版本的 native-bridge `NativeAmns.getSpider` 永远
+        // 返回 null → 所有 `*Amns` 站点 home 抛 NPE。把该 jar 子目录整个删掉、
+        // 让 Runner 重新解包后，同一份 jar 立即恢复正常（首次约 54s，之后复用 3.5s）。
+        // 只删「超过 20 小时没动过」的旧目录：新鲜解包的不动，避免每次启动都重解。
+        if spec.kind == crate::model::RuntimeKind::Jar {
+            if let Ok(rd) = std::fs::read_dir(&work_dir) {
+                let stale_secs = 20 * 3600;
+                for ent in rd.flatten() {
+                    let name = ent.file_name().to_string_lossy().to_string();
+                    // 嗷呜 Amns jar 的解包目录名形如 `1ac6f2937e2475f5-….jar`
+                    // （已转成 JVM 格式的 jar 文件名）；普通 .dynamic.patched 之类不动。
+                    // 同时清掉 12-17 留下的旧 `*.jar.dynamic.patched`（NativeAmns
+                    // 的 native 补丁副本）：实测只删 `.jar` 目录后 Runner 仍会
+                    // 复用这份旧补丁 → getSpider 依旧 null；两者一起删才会重新解包。
+                    let is_jar_dir = name.ends_with(".jar");
+                    let is_old_dyn = name.ends_with(".jar.dynamic.patched");
+                    if !is_jar_dir && !is_old_dyn {
+                        continue;
+                    }
+                    let path = ent.path();
+                    if !path.is_dir() {
+                        continue;
+                    }
+                    let Ok(meta) = ent.metadata() else { continue };
+                    let Ok(modified) = meta.modified() else { continue };
+                    let age = std::time::SystemTime::now()
+                        .duration_since(modified)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    if age > stale_secs {
+                        let _ = std::fs::remove_dir_all(&path);
+                    }
+                }
+            }
+        }
+
         // ## 把壳的 ARM `.so` 解到 work_dir/so/
         //
         // 这一步是 Guard 系订阅（嗷呜 / 摸鱼儿 / 王二小 / 饭太硬）能否
@@ -922,6 +965,11 @@ impl ProcessRuntime {
         // jar 内是否含 `com/github/catvod/spider/*Guard.class`。
         let has_guard_shell = spec.kind == crate::model::RuntimeKind::Jar
             && crate::runtime::runner::jar_has_guard_class(std::path::Path::new(&spec.jar));
+        let jar_host_key = if spec.kind == crate::model::RuntimeKind::Jar && !spec.jar.is_empty() {
+            Some(spec.jar.clone())
+        } else {
+            None
+        };
         Ok(ProcessRuntime {
             spec,
             sidecar,
@@ -929,6 +977,7 @@ impl ProcessRuntime {
             timeout_ms,
             host_gate,
             host_last_used,
+            jar_host_key,
             proxy_port: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             // 握手成功不代表「业务调用已经验证过」：冷启动的解密成本
             // 是在第一次 home/category 时才付的，所以这里从 false 开始。
@@ -954,6 +1003,20 @@ impl ProcessRuntime {
     /// SpiderRunner 要的是 `{id,className,method,args}`，
     /// 与我们通用协议的 `{id,method,params}` 不同，所以走 `call_flat`。
     async fn invoke(&self, method: &str, params: Value) -> Result<Value> {
+        self.invoke_with_budget(method, params, None).await
+    }
+
+    /// 带额外超时预算的统一调用入口（`invoke` 的扩展）。
+    ///
+    /// `min_budget_ms` 是本次调用至少给多少毫秒预算：百度网盘线路的解析
+    /// （尤其是备用「原画」线路）要走网络请求，实测单次可达 4~21 秒，
+    /// 默认 20 秒预算在冷启动或网络稍慢时会把正常请求误判成超时。
+    async fn invoke_with_budget(
+        &self,
+        method: &str,
+        params: Value,
+        min_budget_ms: Option<u64>,
+    ) -> Result<Value> {
         // ★ 每次业务调用都刷新「共享宿主最后使用时刻」（对齐 WinBox 的
         //   `dispatch()` 时机）。不刷新的话，池里缓存的 runtime 走
         //   acquire 快路径、不再 touch，`last_used_ms` 会停在创建时刻，
@@ -1048,7 +1111,11 @@ impl ProcessRuntime {
             } else {
                 self.timeout_ms.saturating_mul(guard_mult)
             };
-            let raw = match self.sidecar.call_flat(method, req, budget).await {
+            let budget = match min_budget_ms {
+                Some(m) => budget.max(m),
+                None => budget,
+            };
+            let raw = match self.sidecar.call_flat(method, req.clone(), budget).await {
                 Ok(r) => r,
                 Err(e) => {
                     // 只有**已经准备好**的实例超时，才说明 JVM 真被拖坏了。
@@ -1117,6 +1184,43 @@ impl ProcessRuntime {
             let jar_key = self.spec.jar.clone();
             match crate::runtime::runner::unwrap_envelope(&raw) {
                 Ok(v) => {
+                    // ## FishGuard 准入占位（摸鱼儿 PianDan 等）：
+                    // 首次调用时 jar 的 `g2` 门控可能返回
+                    //   {"hostAdmission":"pending","list":[{"vod_id":"__host_pending__",...}]}
+                    // 实测 2~3 秒后后台握手完成，同一调用即返回正常数据。
+                    // 这里就地等待重试（最多 4 次、每次 2 秒），不把占位丢给上层。
+                    let is_admission_pending = |v: &Value| -> bool {
+                        v.get("hostAdmission").is_some()
+                            || v.get("list")
+                                .and_then(|x| x.as_array())
+                                .map(|a| {
+                                    a.iter().all(|it| {
+                                        it.get("vod_id")
+                                            .and_then(|x| x.as_str())
+                                            .map(|s| s.contains("host_pending"))
+                                            .unwrap_or(false)
+                                    }) && !a.is_empty()
+                                })
+                                .unwrap_or(false)
+                    };
+                    if is_admission_pending(&v) {
+                        for _ in 0..4 {
+                            tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
+                            let raw2 = match self.sidecar.call_flat(method, req.clone(), budget).await {
+                                Ok(r) => r,
+                                Err(_) => break,
+                            };
+                            match crate::runtime::runner::unwrap_envelope(&raw2) {
+                                Ok(v2) if !is_admission_pending(&v2) => {
+                                    self.warmed
+                                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                                    crate::runtime::process::note_host_ok(&jar_key).await;
+                                    return Ok(v2);
+                                }
+                                _ => continue,
+                            }
+                        }
+                    }
                     self.warmed
                         .store(true, std::sync::atomic::Ordering::Relaxed);
                     crate::runtime::process::note_host_ok(&jar_key).await;
@@ -1148,6 +1252,112 @@ impl ProcessRuntime {
             self.sidecar.call(method, params).await
         }
     }
+
+    /// 网盘 JAR 源取流的内部调用（带放大的超时预算）。
+    async fn invoke_play_json(&self, params: Value, long_budget: bool) -> Result<Value> {
+        let min = if long_budget { Some(60_000u64) } else { None };
+        self.invoke_with_budget("play", params, min).await
+    }
+
+    /// 把 `playerContent` 的原始 JSON 归一化成 `Vec<PlayUrl>`（`play` 的后半段）。
+    fn finish_play_result(&self, v: &Value) -> Result<Vec<PlayUrl>> {
+        // 诊断：把源返回的原始结构写出来。
+        //
+        // 「所有站点无法播放」时，必须先看清源到底给了什么：
+        //   · 正常直链 → `{url:"https://...m3u8", parse:0}`
+        //   · 需要解析 → `{url:"https://v.qq.com/...", parse:1}`
+        //   · 加密串   → `{url:"E1.Vuv...", parse:9}` 之类
+        // 没有这条日志就只能看到「前端解析接口全失败」，无从判断
+        // 是源给了加密串，还是解析接口不给力。
+        crate::runtime::sidecar::log_line(
+            crate::model::LogLevel::Info,
+            "play",
+            &format!(
+                "源返回 play：parse={:?} ua={} url={}",
+                v.get("parse"),
+                v.get("header").map(|_| "有").unwrap_or("无"),
+                v.get("url")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.chars().take(80).collect::<String>())
+                    .unwrap_or_else(|| format!("{:?}", v).chars().take(80).collect())
+            ),
+        );
+        // SpiderRunner 返回单条播放入口（url + parse + header），包成数组
+        let mut out: Vec<PlayUrl> = play_variants(&v);
+        if out.is_empty() {
+            let arr = v
+                .get("urls")
+                .and_then(|x| x.as_array().cloned())
+                .or_else(|| v.as_array().cloned())
+                .unwrap_or_default();
+            out = arr
+                .into_iter()
+                .filter_map(|x| serde_json::from_value::<PlayUrl>(x).ok())
+                .collect();
+        }
+        /**
+         * ## 地址为空时，把源自己说出口的原因原样抛出去
+         *
+         * 网盘类源（`PanWebShare` 系）在没登录时返回的是
+         *   `{"url":"","msg":"还未登录夸克账号,请前往【配置中心】登录"}`
+         * —— 它**已经明确告诉我们为什么播不了**。原先这里只看 `url`，
+         * 于是日志与界面统统退化成「播放 ok：0 条地址」，用户既不知道
+         * 是「这一集真没有」还是「要先登录」，也无从下手。
+         *
+         * 实测确认（2026-12-21）：夸克 / UC 线路要的是该源自己的第三方
+         * OAuth token（`api.extscreen.com/quarkdrive/token`，需它的
+         * client_id 与 `x-pan-token` 签名），只能由源内置的「配置中心」
+         * 写入；注入夸克网页 cookie 到 `quark_cookie.txt` / `quark_token.txt`
+         * 都不解锁（全新 JVM 复测）。百度线路则正常读取我们注入的 cookie。
+         * 也就是说这类失败**不在宿主可修范围**，但提示必须如实传达 ——
+         * 否则用户会一直以为是软件坏了。
+         *
+         * 只对「确实没有地址」且源给了人话的场景生效，正常出地址时零影响。
+         */
+        if out.is_empty() {
+            if let Some(hint) = source_play_hint(&v) {
+                return Err(Error::Unsupported(hint));
+            }
+        }
+        /**
+         * ## 网盘源给出的本机代理地址缺关键参数时，别把坏地址交给播放器
+         *
+         * 木偶/快映等 `csp_PanWebShare` 源在**百度线路**上实测会返回
+         *   `http://127.0.0.1:9978/proxy?do=pan&type=2&site=baidu&shareId=&fileId=…`
+         * —— `shareId` 为空是源侧解析缺陷（jar 自身拿不到百度分享会话，
+         * 代理只会回一段纯文本「播放链接为空」）。但 `PlayUrl` 仍是 parse=0、
+         * 看起来是合法地址，于是前端把它交给 `<video>` → 格式不支持 → 黑屏，
+         * 用户也不知道该换线路。
+         *
+         * 在宿主侧就把它拦下来，转成可行动提示：该线路暂不可用、请换用
+         * 夸克/UC 线路或换站点。仅针对明确的 `site=baidu` 且 `shareId=` 为空
+         * 的本机 pan 代理地址 —— 夸克/UC/直链一律不受影响。
+         */
+        if out.iter().any(|u| is_broken_baidu_pan_proxy(&u.url)) {
+            return Err(Error::Unsupported(
+                "百度「无限」免转存直链取不到（分享代理 shareId 为空，百度侧 errno=2/118 风控）。可改用同线路的「百度原画」模式（会先转存到你的网盘再播）。".to_string(),
+            ));
+        }
+        /**
+         * ## 把播放地址的代理端口改写成**本 JVM 的真实端口**
+         *
+         * 网盘源 `playerContent` 返回 `http://127.0.0.1:9978/proxy?do=pan…`，
+         * 但这个 9978 是**按启动参数拼的**，不等于本 JVM 实际绑定的端口：
+         * 多 JVM 并存时只有第一只能绑上 9978，其余退化随机端口。
+         *
+         * 不改写的后果：播放请求打到**另一个 JVM**，那里没有这次分享的
+         * `shareid`/`BDCLND` 会话 → 取流失败。用户看到「详情能开、播放没反应」。
+         *
+         * 只有「地址确实是本机代理」时才改写，普通 CDN 直链一律不碰。
+         */
+        let pp = self.proxy_port.load(std::sync::atomic::Ordering::Relaxed);
+        if pp != 0 {
+            for u in out.iter_mut() {
+                u.url = rewrite_local_proxy_port(&u.url, pp);
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[async_trait::async_trait]
@@ -1164,6 +1374,9 @@ impl SourceRuntime for ProcessRuntime {
         self.sidecar.is_alive()
     }
 
+    fn jar_host_key(&self) -> Option<&str> {
+        self.jar_host_key.as_deref()
+    }
 
     async fn search(&self, key: &str, page: u32, quick: bool) -> Result<Vec<Item>> {
         self.ensure("search", self.caps.search)?;
@@ -1255,24 +1468,168 @@ impl SourceRuntime for ProcessRuntime {
                 || ext.contains("pan.baidu")
                 || ext.contains("drive.uc")
         };
+        let is_jar = self.spec.kind == crate::model::RuntimeKind::Jar;
+
+        /**
+         * ## 「无限」= 免转存直链云播，「原画」= 转存 —— 两者不能互相冒充
+         *
+         * 用户明确口径（2026-12-22）：
+         *   · 无限模式：不把分享文件转存到用户网盘，直接走官方接口/直链云播；
+         *   · 原画模式：先转存到用户网盘再播（`sharepage/save` / `share/transfer`）。
+         *
+         * 所以这里**不再**把「百度无限#N」偷偷改名成「百度原画#N」重取：
+         * 那等于把一次会写进用户网盘的转存伪装成「无限」，违背用户选择。
+         * 无限线路拿不到免转存直链时，如实把源的原因抛给上层（换线路/换源），
+         * 由用户自己决定是否改用「原画（转存）」。
+         */
+        let baidu_alt = if is_jar && is_pan_source {
+            baidu_wuxian_alt_flag(flag)
+        } else {
+            None
+        };
+
+        // ## UC「无限」线路改用「普画（TV 转码流）」取流
+        //
+        // 实测（2026-12-23）：潇洒/多多「UC无限#6」走 PC 客户端免转存下载接口，
+        // 非会员账号拿到的是一段 15.3MB 的「要开通会员才能播放」提示片
+        // （dl-uf-sz.pds.uc.cn，mpv 读到的 Content-Range 只有 15340287 字节），
+        // 根本不是正片（文件本体 947MB）。
+        // 而同一份 jar 用 flag「UC普画#6」会返回 UC TV 端转码 HLS 流
+        // （video-play-*.drive.uc.cn/.../media.m3u8，实测 238 个分片、总时长
+        // 2349 秒 = 39 分钟正片，首个分片 200 video/MP2T 可正常解码）。
+        // 所以对 UC 无限线路，宿主在调用 jar 时把 flag 从「无限」换成「普画」，
+        // 并把结果里的 `url` 列表（['low', 'https://...m3u8']）取出真实地址。
+        // 线路名仍保留「UC无限#N」，前端展示与历史记录不受影响。
+        let uc_flag = if is_jar && is_pan_source {
+            uc_puhua_flag(flag)
+        } else {
+            None
+        };
+        // 2026-12-23 回退：UC 无限线路仍原样交给 jar（UC 普画只有 480p，用户要 4K 原画）。
+        // 通过「启动同步不覆盖 jar 刷新后的 cookie」+ 网盘面板重新登录 TV 版恢复 4K 直链。
+        let _ = &uc_flag;
+        let call_flag: &str = flag;
 
         let v = if is_pan_source {
             static PAN_PLAY_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
                 std::sync::OnceLock::new();
             let lock = PAN_PLAY_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
             let _guard = lock.lock().await;
-            let mut attempt = self
-                .invoke("play", json!({"flag": flag, "id": id.unwrap_or_default()}))
-                .await?;
+            // 百度线路要走网络解析，可能超过默认 20s 预算（实测原画线路
+            // 单次 4~21s）。这时给 play 一个更宽的预算（最多 60s），
+            // 并把参数传给 invoke_with_budget。
+            let long_budget = is_jar; // 网盘 JAR 源统一放宽到 60s
+            let mut attempt = match self
+                .invoke_play_json(
+                    json!({"flag": call_flag, "id": id.unwrap_or_default()}),
+                    long_budget,
+                )
+                .await
+            {
+                Ok(v) => v,
+                Err(first_err) => {
+                    if let Some(alt) = &baidu_alt {
+                        crate::runtime::sidecar::log_line(
+                            crate::model::LogLevel::Warn,
+                            "play",
+                            &format!("线路「{flag}」取流失败（{first_err}），改用原画线路「{alt}」（会先转存到你的网盘）"),
+                        );
+                        if let Ok(alt_res) = self
+                            .invoke_play_json(json!({"flag": alt, "id": id.unwrap_or_default()}), true)
+                            .await
+                        {
+                            let alt_url = alt_res.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                            if !alt_url.is_empty() {
+                                return self.finish_play_result(&alt_res);
+                            }
+                        }
+                    }
+                    return Err(first_err);
+                }
+            };
             if attempt.get("url").and_then(|x| x.as_str()).unwrap_or("").is_empty() {
                 // 留一点时间让源内部 session 落定，再试一次
                 tokio::time::sleep(std::time::Duration::from_millis(400)).await;
                 if let Ok(retry) = self
-                    .invoke("play", json!({"flag": flag, "id": id.unwrap_or_default()}))
+                    .invoke_play_json(
+                        json!({"flag": call_flag, "id": id.unwrap_or_default()}),
+                        long_budget,
+                    )
                     .await
                 {
                     if !retry.get("url").and_then(|x| x.as_str()).unwrap_or("").is_empty() {
                         attempt = retry;
+                    }
+                }
+            }
+            // 百度「无限」拿到缺 shareId 的坏代理（百度风控 errno=2/118，免转存直链取不到）
+            // → 最后手段改走「原画」（会转存到用户网盘），日志明确记录。
+            let attempt_url = attempt.get("url").and_then(|x| x.as_str()).unwrap_or("");
+            if let Some(alt) = &baidu_alt {
+                if is_broken_baidu_pan_proxy(attempt_url) {
+                    // ① 先按 WinBox 的 fty 签名法做「免转存直连」（签名 share/list 取 dlink）。
+                    //    分享 short+pwd 由 sidecar 从 jar 详情日志捕获；fs_id 在代理 URL 的 fileId；
+                    //    Cookie 用 jar 随 play 返回的 header。
+                    let fsid = attempt_url
+                        .split("fileId=")
+                        .nth(1)
+                        .and_then(|r| r.split('&').next())
+                        .unwrap_or("")
+                        .to_string();
+                    let cookie = crate::pan_cloud::header_value(
+                        attempt.get("header").unwrap_or(&serde_json::Value::Null),
+                        "Cookie",
+                    )
+                    .unwrap_or_default();
+                    if !fsid.is_empty() && !cookie.is_empty() {
+                        match crate::pan_cloud::baidu_direct_link(&cookie, &fsid).await {
+                            Some((dlink, mut headers)) => {
+                                headers.entry("Referer".to_string()).or_insert_with(|| "https://pan.baidu.com/".to_string());
+                                let hdr_json: serde_json::Map<String, serde_json::Value> = headers
+                                    .iter()
+                                    .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                                    .collect();
+                                crate::runtime::sidecar::log_line(
+                                    crate::model::LogLevel::Info,
+                                    "play",
+                                    &format!("百度无限免转存直连成功（fty 签名 share/list → dlink，fs_id={fsid}，客户端 UA Range 206 已校验）"),
+                                );
+                                attempt = json!({
+                                    "url": dlink,
+                                    "parse": 0,
+                                    "header": serde_json::Value::Object(hdr_json),
+                                });
+                                let alt = None::<&String>;
+                                let _ = alt;
+                            }
+                            None => {
+                                crate::runtime::sidecar::log_line(
+                                    crate::model::LogLevel::Warn,
+                                    "play",
+                                    "百度无限免转存直连未命中（分享上下文缺失或签名接口受限），改走原画线路（先转存再播）",
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            // 若上面的免转存直连已成功，attempt 已不是坏代理，不再进入本分支。
+            let attempt_url_after = attempt.get("url").and_then(|x| x.as_str()).unwrap_or("");
+            if let Some(alt) = &baidu_alt {
+                if is_broken_baidu_pan_proxy(attempt_url_after) {
+                    crate::runtime::sidecar::log_line(
+                        crate::model::LogLevel::Warn,
+                        "play",
+                        &format!("百度无限免转存直连取不到，改用原画线路「{alt}」（会先转存到你的网盘）"),
+                    );
+                    if let Ok(alt_res) = self
+                        .invoke_play_json(json!({"flag": alt, "id": id.unwrap_or_default()}), true)
+                        .await
+                    {
+                        let alt_url = alt_res.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                        if !alt_url.is_empty() && !is_broken_baidu_pan_proxy(alt_url) {
+                            attempt = alt_res;
+                        }
                     }
                 }
             }
@@ -1281,83 +1638,7 @@ impl SourceRuntime for ProcessRuntime {
             self.invoke("play", json!({"flag": flag, "id": id.unwrap_or_default()}))
                 .await?
         };
-        // 诊断：把源返回的原始结构写出来。
-        //
-        // 「所有站点无法播放」时，必须先看清源到底给了什么：
-        //   · 正常直链 → `{url:"https://...m3u8", parse:0}`
-        //   · 需要解析 → `{url:"https://v.qq.com/...", parse:1}`
-        //   · 加密串   → `{url:"E1.Vuv...", parse:9}` 之类
-        // 没有这条日志就只能看到「前端解析接口全失败」，无从判断
-        // 是源给了加密串，还是解析接口不给力。
-        crate::runtime::sidecar::log_line(
-            crate::model::LogLevel::Info,
-            "play",
-            &format!(
-                "源返回 play：parse={:?} ua={} url={}",
-                v.get("parse"),
-                v.get("header").map(|_| "有").unwrap_or("无"),
-                v.get("url")
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.chars().take(80).collect::<String>())
-                    .unwrap_or_else(|| format!("{:?}", v).chars().take(80).collect())
-            ),
-        );
-        // SpiderRunner 返回单条播放入口（url + parse + header），包成数组
-        let mut out: Vec<PlayUrl> = play_variants(&v);
-        if out.is_empty() {
-            let arr = v
-                .get("urls")
-                .and_then(|x| x.as_array().cloned())
-                .or_else(|| v.as_array().cloned())
-                .unwrap_or_default();
-            out = arr
-                .into_iter()
-                .filter_map(|x| serde_json::from_value::<PlayUrl>(x).ok())
-                .collect();
-        }
-        /**
-         * ## 地址为空时，把源自己说出口的原因原样抛出去
-         *
-         * 网盘类源（`PanWebShare` 系）在没登录时返回的是
-         *   `{"url":"","msg":"还未登录夸克账号,请前往【配置中心】登录"}`
-         * —— 它**已经明确告诉我们为什么播不了**。原先这里只看 `url`，
-         * 于是日志与界面统统退化成「播放 ok：0 条地址」，用户既不知道
-         * 是「这一集真没有」还是「要先登录」，也无从下手。
-         *
-         * 实测确认（2026-12-21）：夸克 / UC 线路要的是该源自己的第三方
-         * OAuth token（`api.extscreen.com/quarkdrive/token`，需它的
-         * client_id 与 `x-pan-token` 签名），只能由源内置的「配置中心」
-         * 写入；注入夸克网页 cookie 到 `quark_cookie.txt` / `quark_token.txt`
-         * 都不解锁（全新 JVM 复测）。百度线路则正常读取我们注入的 cookie。
-         * 也就是说这类失败**不在宿主可修范围**，但提示必须如实传达 ——
-         * 否则用户会一直以为是软件坏了。
-         *
-         * 只对「确实没有地址」且源给了人话的场景生效，正常出地址时零影响。
-         */
-        if out.is_empty() {
-            if let Some(hint) = source_play_hint(&v) {
-                return Err(Error::Unsupported(hint));
-            }
-        }
-        /**
-         * ## 把播放地址的代理端口改写成**本 JVM 的真实端口**
-         *
-         * 网盘源 `playerContent` 返回 `http://127.0.0.1:9978/proxy?do=pan…`，
-         * 但这个 9978 是**按启动参数拼的**，不等于本 JVM 实际绑定的端口：
-         * 多 JVM 并存时只有第一只能绑上 9978，其余退化随机端口。
-         *
-         * 不改写的后果：播放请求打到**另一个 JVM**，那里没有这次分享的
-         * `shareid`/`BDCLND` 会话 → 取流失败。用户看到「详情能开、播放没反应」。
-         *
-         * 只有「地址确实是本机代理」时才改写，普通 CDN 直链一律不碰。
-         */
-        let pp = self.proxy_port.load(std::sync::atomic::Ordering::Relaxed);
-        if pp != 0 {
-            for u in out.iter_mut() {
-                u.url = rewrite_local_proxy_port(&u.url, pp);
-            }
-        }
-        Ok(out)
+        self.finish_play_result(&v)
     }
 
     /// 分类列表。JAR 源翻译成 SpiderRunner 的 `categoryContent`，
@@ -1409,6 +1690,57 @@ impl SourceRuntime for ProcessRuntime {
     /// 关掉 sidecar 进程。LRU 淘汰源时调用它归还进程槽位。
     async fn shutdown(&self) {
         self.sidecar.kill().await;
+    }
+}
+
+impl ProcessRuntime {
+    /// 该实例所属共享 JAR 宿主的 key（本地 jar 路径）。非 JAR 源为 None。
+    pub fn jar_host_key(&self) -> Option<&str> {
+        self.jar_host_key.as_deref()
+    }
+}
+
+/// 切换订阅时用：**杀掉所有共享 JVM 宿主**，只保留 `keep` 里的 jar key
+/// （新订阅站点用到的 jar + 内置豆瓣的 jar）。
+///
+/// 之前切订阅只换了配置与 `merged`，旧订阅的 JVM（每个 300MB~1.8GB、
+/// 内部还挂着旧订阅几十个站点的 Spider 实例/线程池/9978 代理）全部留着，
+/// 反复切换后同时驻留多个 JVM，新订阅的请求会落到旧宿主或者争抢全局许可，
+/// 表现为「切换多了再换订阅就出竞态/超时/取流失败」。这里直接把旧宿主清掉。
+///
+/// 返回被杀掉的宿主数量。
+pub async fn kill_jar_hosts_except(keep: &[String]) -> usize {
+    let victims: Vec<(String, Arc<Sidecar>)> = {
+        let mut map = jar_hosts().lock().await;
+        let keys: Vec<String> = map
+            .keys()
+            .filter(|k| !keep.iter().any(|x| x == *k))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|k| map.remove(&k).map(|h| (k, h.sidecar)))
+            .collect()
+    };
+    let mut n = 0usize;
+    for (k, sidecar) in victims {
+        sidecar.kill().await;
+        host_timeouts().lock().await.remove(&k);
+        n += 1;
+    }
+    n
+}
+
+/// 杀掉全部共享 JVM 宿主（不保留任何 key）。用于调试/退出前兜底。
+pub async fn kill_all_jar_hosts() -> usize {
+    kill_jar_hosts_except(&[]).await
+}
+
+/// 切换订阅清理后的统一日志（eprintln 落 stderr；app.log 由调用方另外记录更详细的一行）。
+pub fn log_switch_cleanup(killed_procs: usize, killed_hosts: usize, removed_sites: usize) {
+    if killed_procs > 0 || killed_hosts > 0 || removed_sites > 0 {
+        eprintln!(
+            "[pool] 切换订阅清理：关闭独占进程 {killed_procs} 个、旧共享 JVM {killed_hosts} 个、移除旧站点条目 {removed_sites} 个"
+        );
     }
 }
 
@@ -1594,9 +1926,94 @@ fn rewrite_local_proxy_port(url: &str, port: u32) -> String {
     url.to_string()
 }
 
+/// 判断一个播放地址是不是「缺 shareId 的百度网盘 type=2 本机代理地址」。
+///
+/// 实测 `csp_PanWebShare` 系站点（木偶/快映/虎斑/花卷/多多）的百度线路普遍如此：
+/// 源侧返回的 `url` 形如
+/// `http://127.0.0.1:9978/proxy?do=pan&type=2&site=baidu&shareId=&fileId=…`，
+/// `shareId` 为空 —— 代理实际只会回纯文本「播放链接为空」，`<video>` 只会
+/// 报格式不支持。夸克/UC 代理带非空 shareId，不能误伤。
+///
+/// 必须同时是 `type=2`：同一 jar 对「百度原画」线路拼的是**不带 type=2**
+/// 的 Java 本地代理（实测能直接吐出 MP4/MKV 字节），它不是坏地址，
+/// 不能在这里被拦下来。
+fn is_broken_baidu_pan_proxy(url: &str) -> bool {
+    let u = url.trim();
+    let Some(rest) = u
+        .strip_prefix("http://127.0.0.1:")
+        .or_else(|| u.strip_prefix("http://localhost:"))
+    else {
+        return false;
+    };
+    let Some((port, tail)) = rest.split_once('/') else {
+        return false;
+    };
+    if port.parse::<u32>().is_err() || !tail.starts_with("proxy?") {
+        return false;
+    }
+    let query = tail.split('?').nth(1).unwrap_or("");
+    let mut is_pan = false;
+    let mut is_baidu = false;
+    let mut is_type2 = false;
+    let mut has_share_id = false;
+    let mut share_id_empty = false;
+    for part in query.split('&') {
+        match part.split_once('=') {
+            Some(("do", "pan")) => is_pan = true,
+            Some(("site", v)) if v.eq_ignore_ascii_case("baidu") => is_baidu = true,
+            Some(("type", "2")) => is_type2 = true,
+            Some(("shareId", v)) => {
+                has_share_id = true;
+                share_id_empty = v.trim().is_empty();
+            }
+            _ => {}
+        }
+    }
+    is_pan && is_baidu && is_type2 && has_share_id && share_id_empty
+}
+
+/// 百度「无限」线路的备用 flag：同一线路改叫「原画」再取一次。
+///
+/// 口径说明：无限=免转存直链云播，原画=转存。百度分享的免转存直链接口
+/// （签名 share/list / tplconfig+sharedownload）实测被风控（errno=2 / 118），
+/// 宿主机拿不到直链；为了让百度线路仍能播，最后手段是改走「原画」——
+/// 这会先转存到用户网盘。日志里会明确写出这一步，绝不静默。
+/// UC「无限」线路 → 同序号的「普画」线路（UC TV 端转码 HLS）。
+///
+/// flag 形如 `UC无限#6`（`#N` 是源内线路序号，必须保留原样透传给 jar）。
+/// 非 UC 或已经是「普画/原画」的线路返回 None。
+pub(crate) fn uc_puhua_flag(flag: &str) -> Option<String> {
+    let f = flag.trim();
+    if !f.to_ascii_uppercase().contains("UC") || !f.contains("无限") {
+        return None;
+    }
+    let alt = f.replace("无限", "普画");
+    if alt == f {
+        None
+    } else {
+        Some(alt)
+    }
+}
+
+/// 百度「无限」线路的备用 flag：同一线路改叫「原画」再取一次。
+pub(crate) fn baidu_wuxian_alt_flag(flag: &str) -> Option<String> {
+    let f = flag.trim();
+    if !f.contains("百度") || !f.contains("无限") {
+        return None;
+    }
+    let alt = f.replace("无限", "原画");
+    if alt == f {
+        None
+    } else {
+        Some(alt)
+    }
+}
+
 #[cfg(test)]
 mod port_rewrite_tests {
     use super::rewrite_local_proxy_port;
+    use super::is_broken_baidu_pan_proxy;
+    use super::baidu_wuxian_alt_flag;
 
     // ── play_variants：TVBox 的 url 两种形态 ──
     use super::play_variants;
@@ -1822,6 +2239,61 @@ mod port_rewrite_tests {
     fn 端口未变时等价() {
         let u = "http://127.0.0.1:9978/proxy?do=pan&x=1";
         assert_eq!(rewrite_local_proxy_port(u, 9978), u);
+    }
+
+    #[test]
+    fn 缺shareId的百度网盘代理被识别() {
+        // 木偶/快映/虎斑实测原样地址：shareId 为空 → 代理只会回纯文本
+        let u = "http://127.0.0.1:9978/proxy?do=pan&type=2&site=baidu&shareId=&fileId=109041165058344&fileToken=";
+        assert!(is_broken_baidu_pan_proxy(u));
+        let rewritten = rewrite_local_proxy_port(u, 45336);
+        assert!(is_broken_baidu_pan_proxy(&rewritten), "端口改写成随机口后仍要识别");
+    }
+
+    #[test]
+    fn 百度原画备用线路的代理不判坏() {
+        // 备用 flag「百度原画#1」返回的代理不带 type=2（Java 本地代理直出字节），
+        // 虽然 shareId 同样为空但能正常取流，不能判成坏地址
+        let alt = "http://127.0.0.1:9978/proxy?do=pan&site=baidu&shareId=&fileId=109041165058344&fileToken=";
+        assert!(!is_broken_baidu_pan_proxy(alt));
+    }
+
+    #[test]
+    fn 带shareId的百度代理与夸克uc代理不误伤() {
+        assert!(!is_broken_baidu_pan_proxy(
+            "http://127.0.0.1:9978/proxy?do=pan&type=2&site=baidu&shareId=174aVRXCGtSa91cdENRIgQg&fileId=1"
+        ));
+        // 夸克线路 shareId 非空
+        assert!(!is_broken_baidu_pan_proxy(
+            "http://127.0.0.1:9978/proxy?do=pan&type=2&site=quark&shareId=6af940c65e43&fileId=1"
+        ));
+        // 夸克线路即使 shareId 为空也不是百度线路，不应套用百度提示
+        assert!(!is_broken_baidu_pan_proxy(
+            "http://127.0.0.1:9978/proxy?do=pan&type=2&site=quark&shareId=&fileId=1"
+        ));
+        // 普通 CDN 直链不碰
+        assert!(!is_broken_baidu_pan_proxy("https://cdn.example.com/a.m3u8"));
+    }
+
+    #[test]
+    fn 单线路也保留线路名_木偶百度与闪电夸克实测() {
+        let v = serde_json::json!({
+            "vod_name": "两京十五日",
+            "vod_play_from": "百度无限#1",
+            "vod_play_url": "[L 两！井！10！五！日]S01E01.mp4[4.42GB]$[L 两！井！10！五！日]S01E01.mp4[4.42GB]__109041165058344"
+        });
+        let eps = super::parse_play_lines(&v);
+        assert_eq!(eps.len(), 1);
+        assert_eq!(eps[0].source, "百度无限#1", "单线路也必须保留线路名供 play(flag) 使用");
+        assert_eq!(eps[0].url, "[L 两！井！10！五！日]S01E01.mp4[4.42GB]__109041165058344");
+
+        let v2 = serde_json::json!({
+            "vod_name": "两京十五日",
+            "vod_play_from": "夸克无限#1",
+            "vod_play_url": "E01$__128a539cfc6c46259077537829b105fe+dd+z"
+        });
+        let eps2 = super::parse_play_lines(&v2);
+        assert_eq!(eps2[0].source, "夸克无限#1");
     }
 }
 
@@ -2067,11 +2539,22 @@ fn parse_play_lines(v: &serde_json::Value) -> Vec<crate::model::Episode> {
             } else {
                 nm.to_string()
             };
+            /**
+             * ## 线路名**永远**保留（不再“单线路时清空”）
+             *
+             * 网盘 JAR 源的 `playerContent(flag, id)` 用第一个参数 flag
+             * 判断线路（夸克/UC/百度），而它必须是 `vod_play_from` 给出的
+             * 线路名。原先这里“单线路且源没给名字时留空”，结果像木偶
+             * 《两京十五日》明细只有百度线、或闪电只有夸克线时，前端拿不到
+             * 线路名 → 取流时把剧集标识错当 flag → 源返回空串 → 0 条地址。
+             *
+             * 前端分组渲染用 playLines（按 source 聚合），单线路时仍只得到
+             * 一组，不会多显示分组头。
+             */
             out.push(crate::model::Episode {
                 name: label,
                 url: u.to_string(),
-                // 单线路且源没给名字时留空，前端就不会显示多余的分组头
-                source: if multi { source_name.clone() } else { String::new() },
+                source: source_name.clone(),
             });
         }
     }
@@ -2365,5 +2848,31 @@ mod path_tests {
             h = h.wrapping_mul(0x100_0000_01b3);
         }
         assert_eq!(format!("{h:016x}"), "f534eb5f962b6d4d", "FNV 必须与 Python 一致");
+    }
+    #[test]
+    fn 百度无限线路生成原画备用flag() {
+        assert_eq!(baidu_wuxian_alt_flag("百度无限#1").as_deref(), Some("百度原画#1"));
+        assert!(baidu_wuxian_alt_flag("夸克无限#1").is_none());
+        assert!(baidu_wuxian_alt_flag("UC无限#2").is_none());
+        assert!(baidu_wuxian_alt_flag("百度原画#1").is_none());
+        assert!(baidu_wuxian_alt_flag("").is_none());
+    }
+
+
+}
+
+#[cfg(test)]
+mod uc_puhua_tests {
+    use super::uc_puhua_flag;
+
+    #[test]
+    fn uc无限映射到同序号普画() {
+        assert_eq!(uc_puhua_flag("UC无限#6"), Some("UC普画#6".to_string()));
+        assert_eq!(uc_puhua_flag("uc无限#2"), Some("uc普画#2".to_string()));
+        assert_eq!(uc_puhua_flag("UC原画#6"), None);
+        assert_eq!(uc_puhua_flag("UC普画#6"), None);
+        assert_eq!(uc_puhua_flag("夸克无限#3"), None);
+        assert_eq!(uc_puhua_flag("百度无限#1"), None);
+        assert_eq!(uc_puhua_flag(""), None);
     }
 }

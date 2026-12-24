@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { Focusable } from './Focusable'
 import {
   IconChevron,
+  IconCloud,
   IconDownload,
   IconFilm,
   IconGear,
@@ -27,6 +28,7 @@ export type NavKey =
   | 'favorites'
   | 'history'
   | 'subs'
+  | 'pan'
   | 'settings'
 
 interface SideNavProps {
@@ -43,6 +45,7 @@ const ITEMS: { key: NavKey; label: string; Icon: typeof IconHome }[] = [
   { key: 'favorites', label: '收藏', Icon: IconStar },
   { key: 'history', label: '历史', Icon: IconRefresh },
   { key: 'subs', label: '订阅', Icon: IconSub },
+  { key: 'pan', label: '网盘', Icon: IconCloud },
   { key: 'settings', label: '设置', Icon: IconGear },
 ]
 

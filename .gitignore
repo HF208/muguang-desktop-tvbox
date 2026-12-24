@@ -52,3 +52,6 @@ Thumbs.db
 /*.7z
 /*.7z.*
 build-shell/
+
+# 本地探针脚本 / 抓包产物 / 个人测试数据（含 cookie、缓存 JAR、截图，不入库）
+probe/

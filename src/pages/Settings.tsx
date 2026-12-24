@@ -38,7 +38,6 @@ import type { ReleaseMirror } from '../lib/ipc'
 import { adfilterGet, adfilterSet, screenshotOpenDir } from '../lib/ipc'
 import type { AppInfo, GpuInfo, LogLine, Site, Weather, WeatherCity } from '../lib/types'
 import { errText } from '../lib/types'
-import { PanPanel } from './PanPanel'
 import { emitApp } from '../lib/appEvents'
 import { THEMES, getTheme, setTheme } from '../lib/theme'
 import type { ThemeId } from '../lib/theme'
@@ -55,7 +54,6 @@ interface SettingsProps {
 
 type Section =
   | 'sites'
-  | 'pan'
   | 'player'
   | 'live'
   | 'appearance'
@@ -67,9 +65,6 @@ type Section =
 
 const SECTIONS: { key: Section; label: string }[] = [
   { key: 'sites', label: '站点体检' },
-  // 网盘账号紧跟在站点体检后面：它是「站点播不了」的直接原因之一，
-  // 用户排查时第一个会想到这里。
-  { key: 'pan', label: '网盘' },
   { key: 'player', label: '播放器' },
   { key: 'live', label: '直播网络' },
   // 「界面天气」原来混在一起，现拆成两个独立模块：
@@ -112,7 +107,6 @@ export function SettingsPage({ onBack, toast }: SettingsProps) {
 
         <section className="settings__panel">
           {sec === 'sites' ? <SitesPanel toast={toast} /> : null}
-          {sec === 'pan' ? <PanPanel toast={toast} /> : null}
           {sec === 'player' ? <PlayerPanel toast={toast} /> : null}
           {sec === 'live' ? <LivePanel toast={toast} /> : null}
           {sec === 'appearance' ? <AppearancePanel toast={toast} /> : null}
@@ -264,7 +258,7 @@ function PlayerPanel({ toast }: { toast: PushToast }) {
     <>
       <PanelHead
         title="播放器"
-        desc="选择用哪套内核播放。内置内核交互最顺（点击暂停、拖动进度、全屏都是网页原生行为）；mpv 兼容性最好（H.265 / 私有协议都能放）。"
+        desc="选择用哪套内核播放。默认使用 mpv（自带解码器，H.265 / AV1 / 私有协议都能放）；内置内核交互最顺（点击暂停、拖动进度、全屏都是网页原生行为）。"
       />
 
       {/* ── 播放内核切换 ── */}
@@ -296,7 +290,7 @@ function PlayerPanel({ toast }: { toast: PushToast }) {
           >
             <span className="settings__engine-name">mpv</span>
             <span className="settings__engine-desc">
-              独立窗口播放，自带解码器，H.265 / AV1 / 私有协议都能放。
+              默认内核。独立窗口播放，自带解码器，H.265 / AV1 / 私有协议都能放。
               缺点：是另一个窗口，交互不如内置顺手。
             </span>
           </button>
@@ -550,16 +544,15 @@ function AboutPanel({ toast }: { toast: PushToast }) {
   const [report, setReport] = useState('')
   const [checking, setChecking] = useState(false)
   /**
-   * 网盘选择浮层。
-   *
-   * 为什么不在代码里写死一个网盘：网盘可用性会变（限速、要登录、
-   * 链接失效），只挂一个入口时那个入口一出问题用户就完全拿不到新版。
-   * 所以「检查更新」先拉一次后端返回的入口列表，让用户自己挑。
-   * null = 浮层关闭。
+   * 「检查更新」的结果浮层（GitHub Releases）。
+   * null = 尚未检查/已收起。
    */
-  const [mirrors, setMirrors] = useState<ReleaseMirror[] | null>(null)
-  /** 当前版本（浮层里显示用） */
-  const [ver, setVer] = useState('')
+  const [update, setUpdate] = useState<{
+    current: string
+    latest: string
+    hasUpdate: boolean
+    mirrors: ReleaseMirror[]
+  } | null>(null)
 
   useEffect(() => {
     void (async () => {
@@ -584,16 +577,15 @@ function AboutPanel({ toast }: { toast: PushToast }) {
   }
 
   /**
-   * 检查更新。
+   * 检查更新（GitHub Releases）。
    *
-   * 网盘没有可查询的版本 API，所以这里**不谎报**「已是最新」：
-   * 拉取后端返回的网盘入口列表，弹出浮层让用户挑一个打开。
-   *
+   * 后端会查 GitHub 最新 Release 的 tag 并与当前版本比较，返回是否
+   * 有新版本、最新版本号与链接（网络不可达时仍返回仓库/Releases 入口）。
    * 浮层已展开时再点一次 = 收起（避免用户以为点了没反应）。
    */
   const doCheck = async () => {
-    if (mirrors) {
-      setMirrors(null)
+    if (update) {
+      setUpdate(null)
       return
     }
     setChecking(true)
@@ -601,9 +593,21 @@ function AboutPanel({ toast }: { toast: PushToast }) {
       const r = await checkUpdate()
       const list = r.mirrors?.length
         ? r.mirrors
-        : [{ name: '软件合集', url: r.page, note: '' }]
-      setMirrors(list)
-      setVer(r.current)
+        : [{ name: 'GitHub Releases', url: r.page, note: '' }]
+      setUpdate({
+        current: r.current,
+        latest: r.latest ?? '',
+        hasUpdate: !!r.hasUpdate,
+        mirrors: list,
+      })
+      if (r.hasUpdate) {
+        toast(`发现新版本 ${r.latest}（当前 v${r.current}）`, 'info')
+      } else {
+        toast(
+          r.latest ? `已是最新版本 v${r.current}（GitHub 最新 ${r.latest}）` : `当前 v${r.current}，GitHub 未能连通，可打开发布页查看`,
+          'ok',
+        )
+      }
     } catch (e) {
       toast(errText(e), 'error')
     } finally {
@@ -653,24 +657,28 @@ function AboutPanel({ toast }: { toast: PushToast }) {
       </section>
 
       {/*
-        网盘选择浮层。
-        点「检查更新」→ 后端返回全部入口 → 这里列出让用户挑一个打开。
-        放在 hero 之后、磁贴之前，视觉上贴着触发按钮。
+        更新结果浮层（GitHub Releases）。
+        点「检查更新」→ 后端查 GitHub 最新 Release → 这里显示版本对比与入口。
       */}
-      {mirrors ? (
-        <section className="about__mirrors" role="dialog" aria-label="选择下载网盘">
+      {update ? (
+        <section className="about__mirrors" role="dialog" aria-label="检查更新结果">
           <header className="about__mirrors-head">
             <div>
-              <h4>选择下载网盘</h4>
+              <h4>{update.hasUpdate ? `发现新版本 ${update.latest}` : 'GitHub 更新检查'}</h4>
               <p className="u-dim">
-                当前 v{ver}。已把全部入口列在下面，挑一个能打开的即可。
+                当前 v{update.current}
+                {update.latest
+                  ? update.hasUpdate
+                    ? ` → 最新 ${update.latest}，点击下方入口前往下载`
+                    : `，GitHub 最新发布 ${update.latest}，已是最新`
+                  : '，未能查询到 GitHub 最新版本（网络不可达或被限流），可直接打开发布页查看'}
               </p>
             </div>
             <Focusable
               id="set-mirrors-close"
               group="panel"
               className="btn btn--ghost about__mirrors-close"
-              onActivate={() => setMirrors(null)}
+              onActivate={() => setUpdate(null)}
               ariaLabel="关闭"
               title="关闭"
             >
@@ -678,7 +686,7 @@ function AboutPanel({ toast }: { toast: PushToast }) {
             </Focusable>
           </header>
           <div className="about__mirrors-list">
-            {mirrors.map((m, i) => (
+            {update.mirrors.map((m, i) => (
               <Focusable
                 key={`${m.url}-${i}`}
                 id={`set-mirror-${i}`}
@@ -692,10 +700,10 @@ function AboutPanel({ toast }: { toast: PushToast }) {
               >
                 <span className="about__mirror-name">
                   {m.name}
-                  {i === 0 ? <span className="about__mirror-tag">推荐</span> : null}
+                  {i === 0 ? <span className="about__mirror-tag">{update.hasUpdate ? '有新版本' : '推荐'}</span> : null}
                 </span>
                 <span className="about__mirror-note u-dim">
-                  {m.note || '浏览器打开后自行挑选最新版'}
+                  {m.note || '浏览器打开后查看最新版本'}
                 </span>
                 <IconExternal size={15} />
               </Focusable>
@@ -712,12 +720,12 @@ function AboutPanel({ toast }: { toast: PushToast }) {
               <IconDownload size={18} />
             </span>
             <div className="about__tile-title">
-              <h4>软件合集</h4>
-              <p className="u-dim">新版本都发在这里</p>
+              <h4>GitHub 仓库</h4>
+              <p className="u-dim">源码 / Releases / 更新日志</p>
             </div>
           </div>
           <p className="about__tile-desc">
-            新版本传在网盘里，用浏览器打开后自己挑最新的下载。软件不会自动替换正在运行的版本。
+            项目托管在 GitHub：HF208/muguang-desktop-tvbox。新版本发布在 Releases，点「检查更新」会自动比对最新版本号。
           </p>
           <div className="about__tile-foot">
             <Focusable
@@ -727,7 +735,20 @@ function AboutPanel({ toast }: { toast: PushToast }) {
               onActivate={() => void doCheck()}
             >
               <IconExternal size={15} />
-              选择网盘
+              检查更新
+            </Focusable>
+            <Focusable
+              id="set-github-repo"
+              group="panel"
+              className="btn btn--ghost about__tile-btn"
+              onActivate={() => {
+                void openExternal('https://github.com/HF208/muguang-desktop-tvbox').catch((e) =>
+                  toast(errText(e), 'error'),
+                )
+              }}
+            >
+              <IconExternal size={15} />
+              打开仓库
             </Focusable>
           </div>
         </section>

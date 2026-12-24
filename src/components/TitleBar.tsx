@@ -17,10 +17,10 @@
 import { useEffect, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { weatherNow } from '../lib/ipc'
+import { invoke } from '@tauri-apps/api/core'
 import { onApp } from '../lib/appEvents'
 import type { Weather } from '../lib/types'
 // 桌面图标（= src-tauri/icons/256x256.png）：标题栏、关于页、任务栏同源
-import logoSrc from '../assets/logo.png'
 import './TitleBar.css'
 
 /** 最小化：一条横线 */
@@ -210,30 +210,12 @@ export function TitleBar() {
     <div className="titlebar">
       {/* 拖拽区 + 品牌区 */}
       <div className="titlebar__drag" data-tauri-drag-region>
-        {/*
-          品牌徽标：直接用**桌面快捷方式那个图标**（src/assets/logo.png，
-          来自 src-tauri/icons/256x256.png）。
-
-          原来这里是手绘的 SVG（圆圈 + 播放三角），和用户在桌面、
-          任务栏上看到的程序图标不是同一个东西 —— 同一个应用出现两套标识，
-          用户很难把「窗口」和「桌面图标」对应起来。换成真图标后全端一致。
-        */}
-        <span className="titlebar__logo" aria-hidden="true" data-tauri-drag-region>
-          <img src={logoSrc} alt="" draggable={false} data-tauri-drag-region />
-        </span>
-
-        {/* 品牌名已按用户要求移除：图标本身就是标识，不必再写文字 */}
-
-        <span className="titlebar__sep" aria-hidden="true" />
-
-        <span className="titlebar__hint" data-tauri-drag-region>
-          暮光影音
-        </span>
-
+        {/* 2026-12-23：按用户要求，标题栏最左侧的品牌图标 + 「暮光影音」文字整块删除，
+            拖拽区直接从最左边开始；天气块保留（其前面的分隔条已随之删除，
+            视觉上从左侧拖拽区留白后开始）。 */}
         {/* 天气：城市 + 图标 + 温度。取不到数据时整块不渲染，不留空位 */}
         {weather ? (
           <>
-            <span className="titlebar__sep" aria-hidden="true" />
             <span
               className="titlebar__weather"
               data-tauri-drag-region
@@ -254,7 +236,7 @@ export function TitleBar() {
           className="titlebar__btn"
           title="最小化"
           aria-label="最小化"
-          onClick={() => void w.minimize()}
+          onClick={() => void invoke('window_minimize').catch(() => void w.minimize())}
         >
           <IconMin />
         </button>

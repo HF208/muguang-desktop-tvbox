@@ -1,23 +1,31 @@
-/* SideNav.css — 竖排导航：固定宽度、图标+文字、当前项高亮 */
+/* SideNav.css — 竖排导航（2026-12-23 视觉升级）
+ *
+ * 设计：更宽的圆角条目、当前项用「强调色渐变胶囊 + 白色字」、图标固定宽度对齐；
+ * 左侧一条细亮线标出激活项；整体背景比内容区略亮，形成层次而不是一条黑边。
+ */
 
 .sidenav {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
-  padding: var(--sp-3);
+  gap: 0.125rem;
+  padding: 0.75rem 0.75rem 0.75rem 0.625rem;
   width: var(--nav-w);
   flex: none;
   border-right: 1px solid var(--line-soft);
-  background: var(--bg-soft);
+  background:
+    radial-gradient(140% 60% at 0% 0%, rgba(91, 140, 255, 0.10) 0%, transparent 60%),
+    linear-gradient(180deg, var(--panel) 0%, var(--bg-soft) 42%, var(--bg-soft) 100%);
   transition: width var(--dur) var(--ease), padding var(--dur) var(--ease);
   overflow: hidden;
+  position: relative;
+  z-index: 5;
 }
 
 /* ── 折叠状态 ── */
 
 .sidenav--collapsed {
   width: var(--nav-w-collapsed);
-  padding: var(--sp-2) var(--sp-1);
+  padding: 0.75rem 0.5rem;
 }
 
 .sidenav--collapsed .sidenav__item span {
@@ -26,12 +34,11 @@
 
 .sidenav--collapsed .sidenav__item {
   justify-content: center;
-  width: var(--nav-w-collapsed);
+  width: 100%;
   padding: 0;
-  height: 2.75rem;
+  height: 2.875rem;
 }
 
-/* 折叠按钮在折叠状态下更紧凑 */
 .sidenav--collapsed .sidenav__toggle {
   justify-content: center;
   padding: 0.5rem 0;
@@ -39,28 +46,58 @@
 }
 
 .sidenav__item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  height: 3rem;
+  height: 2.9rem;
   padding: 0 0.875rem;
-  border-radius: var(--r-btn);
+  border-radius: 12px;
   color: var(--text-2);
   font-size: 0.9375rem;
   font-weight: 500;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.sidenav__item svg {
+  flex: none;
+  opacity: 0.82;
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 
 .sidenav__item:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.055);
   color: var(--text);
 }
 
+.sidenav__item:hover svg {
+  opacity: 1;
+}
+
 .sidenav__item--active {
-  background: var(--accent-soft);
-  color: var(--text);
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 62%, var(--accent-2, #3fd0ff)) 100%);
+  color: #0a1020;
+  font-weight: 700;
+  box-shadow:
+    0 10px 22px -12px rgba(91, 140, 255, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.sidenav__item--active svg {
+  opacity: 1;
+}
+
+/* 极简黑主题下强调色是纯白，渐变会发灰 —— 退化成白底黑字 */
+:root[data-theme='mono'] .sidenav__item--active {
+  background: var(--text);
+  color: #000;
+  box-shadow: 0 8px 20px -14px rgba(255, 255, 255, 0.5);
 }
 
 /* ── 折叠开关按钮 ── */
@@ -73,21 +110,21 @@
   padding: 0.5rem 0.875rem;
   border: none;
   background: transparent;
-  color: var(--text-2);
+  color: var(--text-3);
   cursor: pointer;
-  border-radius: var(--r-btn);
+  border-radius: 10px;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   min-height: 2.25rem;
   width: 100%;
 }
 
 .sidenav__toggle:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.055);
   color: var(--text);
 }
 
-/* ── 小窗口自适应（原来的媒体查询保留，但折叠状态优先） ── */
+/* ── 小窗口自适应 ── */
 
 @media (max-width: 1100px) {
   .sidenav:not(.sidenav--collapsed) {
@@ -99,12 +136,7 @@
   }
   .sidenav:not(.sidenav--collapsed) .sidenav__item {
     justify-content: center;
-    width: 2.75rem;
+    width: 2.875rem;
     padding: 0;
   }
 }
-
-/* ── 导航项的焦点样式 ──
- *
- * 已按用户要求全软件取消焦点高亮框（原来这里有内嵌亮边 + 提亮底色）。
- * 交互反馈交给 .sidenav__item:hover / --active 的既有样式。 */

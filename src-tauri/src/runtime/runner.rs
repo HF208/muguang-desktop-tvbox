@@ -220,6 +220,14 @@ pub fn jar_has_guard_class(jar: &Path) -> bool {
         if n.starts_with("com/github/catvod/spider/") && n.ends_with("Guard.class") {
             return true;
         }
+        // 嗷呜 Amns 壳（`*Amns.class` + `AowuShinidie.class`）：不走 `*Guard`
+        // 命名，但同样是 ARM 模拟解密壳，冷启动实测 18~54 秒，必须享受同等
+        // 放宽的超时预算（否则 20 秒默认预算下 home 必超时）。
+        if n == "com/github/catvod/spider/AowuShinidie.class"
+            || n == "com/github/catvod/spider/NativeAmns.class"
+        {
+            return true;
+        }
     }
     false
 }

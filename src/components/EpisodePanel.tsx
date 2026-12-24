@@ -35,6 +35,26 @@ interface EpisodePanelProps {
   onMouseLeave?: () => void
 }
 
+/**
+ * 集名的**显示用**精简版（2026-12-23 修「选集内容挤在一块」）。
+ *
+ * 网盘源的集名是文件名原样：`[【Y】ún]01~4K.mp4[1.01GB]`，
+ * 直接塞进网格会占三四行、逐字换行，整个面板糊成一团。
+ * 这里去掉首尾方括号前缀（源名/文件大小）与扩展名，只留主体
+ * （如 `01~4K`），完整名字仍放在 title / aria-label 里。
+ */
+function epLabel(name: string): string {
+  let s = (name || '').trim()
+  // 去掉开头的 [前缀]
+  s = s.replace(/^\[[^\]]*\]\s*/, '')
+  // 去掉结尾的 [大小]，可能有多段
+  s = s.replace(/(\s*\[[^\]]*\])+\s*$/, '')
+  // 去掉常见媒体扩展名
+  s = s.replace(/\.(mp4|mkv|avi|mov|flv|ts|m2ts|webm|wmv|rmvb)$/i, '')
+  s = s.trim()
+  return s || (name || '').trim()
+}
+
 export function EpisodePanel({
   open,
   episodes,
@@ -129,7 +149,7 @@ export function EpisodePanel({
                   ariaLabel={ep.name}
                   title={ep.name}
                 >
-                  {ep.name}
+                  {epLabel(ep.name)}
                 </Focusable>
               )
             })

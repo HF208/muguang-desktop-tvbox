@@ -117,15 +117,20 @@
      纯 auto-fill 在某些窗口宽度下会算出很少的列，几十集挤成一长条。
      先按 2.9rem 的下限给 auto-fill，再用 media 断点把窄窗口压到更少列，
      保证任何宽度下列数都 ≥ 4。 */
-  grid-template-columns: repeat(auto-fill, minmax(2.9rem, 1fr));
-  gap: 0.38rem;
+  /* ## 列宽下限必须够放集名（2026-12-23 修「内容挤在一块」）
+     原来下限 2.9rem（≈47px），面板宽 46rem 时会算出 15 列，
+     长集名（如 `[【Y】ún]01~4K.mp4[1.01GB]`）被逐字竖排，整块糊成一团。
+     现在下限 6.5rem（≈104px）：46rem 面板约 7 列，每格能放两行文字。 */
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: 0.5rem;
   align-content: start;
+  padding-top: 0.35rem;
 }
 
 /* 窗口较窄时（<1100px）仍保证至少 6 列可读 */
 @media (max-width: 1100px) {
   .epp__list {
-    grid-template-columns: repeat(auto-fill, minmax(2.6rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
   }
 }
 
@@ -148,10 +153,15 @@
      「第 1080 集」在窄胶囊里被 ellipsis 吃掉，用户看到的就是
      半截集数（反馈里的「集数不完整」）。宁可缩小字号换行，
      也不要把集数本身截没。 */
-  line-height: 1.25;
+  line-height: 1.3;
   text-align: center;
   white-space: normal;
   overflow-wrap: anywhere;
+  /* 最多两行：再长的集名用省略号收尾，而不是竖排成一列字 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   cursor: pointer;
   transition:
     background var(--dur, 0.15s) ease,

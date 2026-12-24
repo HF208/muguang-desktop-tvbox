@@ -3,18 +3,19 @@
   color-scheme: dark;
 
   /* 底色层级 */
-  --bg: #0b0d12;
-  --bg-soft: #0e1118;
-  --panel: #141821;
-  --card: #1a1f2b;
-  --card-raise: #222a39;
-  --line: #232a37;
-  --line-soft: #1b2130;
+  --bg: #07090f;
+  --bg-soft: #0a0d15;
+  --panel: #10141f;
+  --card: #161b28;
+  --card-raise: #1f2637;
+  --line: #222a3b;
+  --line-soft: #161c2a;
 
   /* 强调色（全站唯一强调色，不做彩虹） */
-  --accent: #4f8cff;
-  --accent-soft: rgba(79, 140, 255, 0.14);
-  --accent-line: rgba(79, 140, 255, 0.42);
+  --accent: #5b8cff;
+  --accent-2: #3fd0ff;
+  --accent-soft: rgba(91, 140, 255, 0.16);
+  --accent-line: rgba(91, 140, 255, 0.5);
   /* 放在 --accent 背景上的文字色。
    *
    * 深色主题里强调色是亮蓝/橙/青，白字可读；
@@ -24,9 +25,9 @@
   --on-accent: #ffffff;
 
   /* 文本 */
-  --text: #e8ecf4;
-  --text-2: #8b93a7;
-  --text-3: #5d6478;
+  --text: #eef2f9;
+  --text-2: #97a1b8;
+  --text-3: #626b82;
 
   /* 语义色（仅用于状态点/错误） */
   --ok: #3ecf8e;
@@ -74,5 +75,5 @@
   /* 焦点/阴影 */
   --shadow-card: 0 10px 26px -18px rgba(0, 0, 0, 0.9);
   --shadow-focus: 0 0 0 2px var(--accent), 0 16px 32px -14px rgba(79, 140, 255, 0.55);
-  --glass: rgba(11, 13, 18, 0.72);
+  --glass: rgba(7, 9, 15, 0.68);
 }

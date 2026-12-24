@@ -321,6 +321,8 @@ class Host:
         self.spider: spider_loader.LoadedSpider | None = None
         self.initialised = False
         self.config: dict = {}
+        self.work_dir = ""
+        self._reload_busy = False
         self.timeout_ms = DEFAULT_TIMEOUT_MS
         self.started_at = time.time()
         self._out_lock = threading.Lock()
@@ -420,6 +422,7 @@ class Host:
         if self.timeout_ms <= 0:
             self.timeout_ms = DEFAULT_TIMEOUT_MS
         work_dir = _as_str(params.get("workDir"))
+        self.work_dir = work_dir
         proxy = _as_str(params.get("proxy"))
 
         compat.set_proxy(proxy)
@@ -481,12 +484,41 @@ class Host:
         函数名」的策略（homeContent / home / homeVideoContent 等），
         源头声明的 capabilities 里往往不包含它们，直接用 capabilities
         拦截会把本来能用的源判死。这类操作靠 try 循环自己判断有没有实现。
+
+        ## 空壳自动重载（2026-12-23，修「黄色仓库等 py 源显示不稳定」）
+
+        远程 py 源在 `__init` 时若下载失败（TLS 握手偶发被重置、超时），
+        之前会永久得到一个 capabilities=[] 的空壳；之后所有 home/category/
+        search/detail/play 都直接失败，直到整个进程被回收重建。
+        现在：发现 spider 为空壳时，**当场用原 config 重新 load 一次**
+        （spider_loader 内部有 4 次重试 + 宽松 SSL + 本地缓存兜底），
+        成功就继续服务本请求并把新 capabilities 写日志。
         """
         if not self.initialised or self.spider is None:
             raise ProtocolError("NOT_INIT", "spider not initialised, send __init first", method)
+        if not getattr(self.spider, "capabilities", None) and self.config:
+            self._reload_spider()
         if check_caps and method not in self.spider.capabilities:
             raise ProtocolError("UNSUPPORTED", f"this source does not implement {method}", method)
         return self.spider
+
+    def _reload_spider(self):
+        """spider 为空壳时按原 config 重新加载（仅当上次加载失败过才尝试）。"""
+        if getattr(self, "_reload_busy", False):
+            return
+        self._reload_busy = True
+        try:
+            LOG.warning("spider has no capabilities; reloading from config (key=%s)", self.config.get("key"))
+            fresh = spider_loader.load(self.config, work_dir=self.work_dir, base_dir=HERE)
+            if fresh and fresh.capabilities:
+                self.spider = fresh
+                LOG.info("spider reloaded ok: caps=%s", ",".join(fresh.capabilities))
+            else:
+                LOG.error("spider reload still has no capabilities")
+        except Exception as exc:  # noqa: BLE001
+            LOG.error("spider reload failed: %s: %s", type(exc).__name__, exc)
+        finally:
+            self._reload_busy = False
 
     def _dispatch(self, method: str, params: dict) -> dict:
         if method == "search":
@@ -522,19 +554,44 @@ class Host:
             LOG.error("homeContent failed: %s: %s", type(exc).__name__, exc)
             return {"list": []}
 
-        if not raw:
-            return {"list": []}
-        # 源可能直接返回 list，也可能返回 {list:[...]}
-        if isinstance(raw, list):
-            return {"list": _norm_items(raw)}
-        if isinstance(raw, dict):
-            items = raw.get("list")
-            if isinstance(items, list):
-                out = dict(raw)
-                out["list"] = _norm_items(items)
-                return out
-            return raw
-        return {"list": []}
+        # ## 首页列表补全（2026-12-23，修「黄色仓库等源首页 0 条」）
+        #
+        # 很多 TVBox py 源（实测黄色仓库）的 homeContent 只返回 class 分类，
+        # 首页视频列表由**另一个方法** `homeVideoContent` 提供（TVBox 标准约定）。
+        # 之前宿主只调 homeContent → list 为空 → 点播页显示「0 条、8 个分类」。
+        # 现在：homeContent 返回的 list 为空时，再尝试 homeVideoContent / homeVideos，
+        # 把它的 list 并回结果。
+        def _extract(raw_obj):
+            if not raw_obj:
+                return [], None
+            if isinstance(raw_obj, list):
+                return _norm_items(raw_obj), None
+            if isinstance(raw_obj, dict):
+                items = raw_obj.get("list")
+                return (_norm_items(items) if isinstance(items, list) else []), raw_obj
+            return [], None
+
+        items, obj = _extract(raw)
+        out = dict(obj) if isinstance(obj, dict) else {}
+        if not items:
+            for alt in ("homeVideoContent", "homeVideos"):
+                fn = getattr(spider.module, alt, None) if spider.module is not None else None
+                if not callable(fn):
+                    fn = getattr(spider, alt, None)
+                if not callable(fn):
+                    continue
+                try:
+                    alt_raw = _call_home(fn)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("%s failed: %s: %s", alt, type(exc).__name__, exc)
+                    continue
+                alt_items, _ = _extract(alt_raw)
+                if alt_items:
+                    items = alt_items
+                    LOG.info("home: %s filled %d items", alt, len(items))
+                    break
+        out["list"] = items
+        return out
 
     def _category(self, params: dict) -> dict:
         """分类内容（categoryContent）。

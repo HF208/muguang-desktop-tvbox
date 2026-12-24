@@ -284,6 +284,8 @@ export interface RefreshReport {
 
 export interface PlayerState {
   open: boolean
+  /** 新文件是否已真正 loaded（mpv file-loaded）；未加载时忽略 eof */
+  fileLoaded?: boolean
   paused: boolean
   positionMs: number
   durationMs: number

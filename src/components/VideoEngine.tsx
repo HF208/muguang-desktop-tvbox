@@ -339,10 +339,14 @@ export function VideoEngine({
   const emit = useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    // `duration` 在换源瞬间 / 流式 HLS 里可能是 NaN/Infinity，一律归 0
+    // （旧代码 Number.isFinite(NaN)=false → 0；保持）。另外夹掉微小负值。
+    const durMs = Number.isFinite(v.duration) ? Math.max(0, Math.round(v.duration * 1000)) : 0
+    const posMs = Number.isFinite(v.currentTime) ? Math.max(0, Math.round(v.currentTime * 1000)) : 0
     onState({
       paused: v.paused,
-      positionMs: Math.round(v.currentTime * 1000),
-      durationMs: Number.isFinite(v.duration) ? Math.round(v.duration * 1000) : 0,
+      positionMs: posMs,
+      durationMs: durMs,
       volume: Math.round(v.volume * 100),
       muted: v.muted,
       // videoWidth/Height 是**源视频的真实像素尺寸**，
@@ -848,6 +852,16 @@ export function VideoEngine({
     // 只能靠位置推到末尾来判定。见 checkEnded 的说明。
     v.addEventListener('timeupdate', checkEnded)
     v.addEventListener('durationchange', onTime)
+    // ## 拖动进度条后必须立刻回报新位置（2026-12-24）
+    //
+    // 原来只监听 timeupdate（约 250ms 一次，且部分源/暂停态下不按时发），
+    // `video.currentTime = target` 之后要等下一个 timeupdate 才 emit：
+    // 前端 pendingSeek 等的就是 pos 追上目标，等不到就一直显示旧值/到时弹回。
+    // seeking 时 currentTime 已经是目标值，seeked 是真正落点；两者都 emit。
+    // emptied：换源/load() 清空旧媒体时立刻把旧时长/旧位置清零。
+    v.addEventListener('seeking', onTime)
+    v.addEventListener('seeked', onTime)
+    v.addEventListener('emptied', onTime)
     v.addEventListener('play', onTime)
     v.addEventListener('pause', onTime)
     v.addEventListener('loadedmetadata', onMeta)
@@ -874,9 +888,12 @@ export function VideoEngine({
     // 永远不成立，这正是「所有站点都不能连播」的原因。
     v.addEventListener('ended', onNativeEnded)
     return () => {
-      v.removeEventListener('timeupdate', onTime)
-      v.removeEventListener('timeupdate', checkEnded)
-      v.removeEventListener('durationchange', onTime)
+    v.removeEventListener('timeupdate', onTime)
+    v.removeEventListener('timeupdate', checkEnded)
+    v.removeEventListener('durationchange', onTime)
+    v.removeEventListener('seeking', onTime)
+    v.removeEventListener('seeked', onTime)
+    v.removeEventListener('emptied', onTime)
       v.removeEventListener('play', onTime)
       v.removeEventListener('pause', onTime)
       v.removeEventListener('loadedmetadata', onMeta)

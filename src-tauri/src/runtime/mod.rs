@@ -32,6 +32,13 @@ impl Default for Capabilities {
     }
 }
 
+impl Capabilities {
+    /// 是否没有任何业务能力（py/js 源脚本下载/加载失败时的空壳特征）。
+    pub fn is_empty(&self) -> bool {
+        !self.search && !self.detail && !self.play
+    }
+}
+
 /// 一个已就绪的源执行器实例。
 ///
 /// 生命周期：`RuntimePool::acquire` → 多次 `search/detail/play` → 进程池回收。
@@ -79,6 +86,12 @@ pub trait SourceRuntime: Send + Sync {
 
     /// 探活。失败通常意味着源已死，上层可据此把 health 标为 Dead 并重建实例。
     async fn ping(&self) -> Result<u64>;
+
+    /// 该实例所属共享 JAR 宿主的 key（= 本地 jar 路径）；非 JAR 运行时返回 None。
+    /// 切换订阅时用于判断哪些共享 JVM 属于旧订阅、需要整只杀掉。
+    fn jar_host_key(&self) -> Option<&str> {
+        None
+    }
 
     /// 主动关闭底层进程（LRU 淘汰时用）。
     ///

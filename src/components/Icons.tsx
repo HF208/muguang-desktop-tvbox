@@ -167,6 +167,20 @@ export const IconFolder = (p: IconProps) => (
 )
 
 /** 胶片：本地媒体文件 */
+/** 网盘：一朵云（侧边栏「网盘」入口用）。 */
+export const IconCloud = (p: IconProps) => (
+  <svg
+    {...base(p)}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.7"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M7 18h9.5a3.5 3.5 0 0 0 .3-6.99A5 5 0 0 0 7.2 9.4 3.8 3.8 0 0 0 7 18Z" />
+  </svg>
+)
+
 export const IconFilm = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="3" y="4.5" width="18" height="15" rx="1.8" />

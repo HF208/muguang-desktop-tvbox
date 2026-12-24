@@ -8,14 +8,15 @@
 // | 解码 | 受 WebView2 限制：H.265 要系统 HEVC 扩展 | 自带解码器，H.265/AV1 都能放 |
 // | 私有协议 | 不支持 | 支持 |
 //
-// 默认用内置（交互好），放不了再让用户来设置里切 mpv。
+// 2026-12-23：默认内核改为 mpv（按用户要求「播放器直接默认 mpv」）。
+// mpv 自带解码器，H.265/AV1 都能放，不再依赖系统 HEVC 扩展。
 
 /** 可选内核 */
 export type PlayerEngine = 'builtin' | 'mpv'
 
 const KEY = 'mediahub.player.engine.v1'
 
-/** 读取偏好；未设置时默认 builtin */
+/** 读取偏好；未设置时默认 mpv（2026-12-23 起） */
 export function getPlayerEngine(): PlayerEngine {
   try {
     const v = localStorage.getItem(KEY)
@@ -23,7 +24,7 @@ export function getPlayerEngine(): PlayerEngine {
   } catch {
     /* localStorage 不可用时忽略 */
   }
-  return 'builtin'
+  return 'mpv'
 }
 
 /** 保存偏好 */

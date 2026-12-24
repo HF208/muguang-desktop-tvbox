@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { NavProvider } from './components/NavProvider'
 import { DisclaimerGate, hasAcceptedTerms } from './components/DisclaimerGate'
-import { appInfo } from './lib/ipc'
+import { appInfo, uiReady } from './lib/ipc'
 import { SideNav, type NavKey } from './components/SideNav'
 import { TitleBar } from './components/TitleBar'
 import { ToastLayer, type ToastItem, useToastQueue } from './components/Toast'
@@ -18,6 +18,7 @@ import { HomePage } from './pages/Home'
 import { LivePage } from './pages/Live'
 import { PlayerPage } from './pages/Player'
 import { SearchPage } from './pages/Search'
+import { PanPage } from './pages/Pan'
 import { SettingsPage } from './pages/Settings'
 import { SubsPage } from './pages/Subs'
 import { VodPage } from './pages/Vod'
@@ -28,12 +29,13 @@ type Route =
   | { name: 'home' }
   | { name: 'live' }
   | { name: 'vod'; siteKey?: string }
-  | { name: 'search'; keyword: string }
+  | { name: 'search'; keyword: string; scopeAll?: boolean }
   | { name: 'favorites' }
   | { name: 'history' }
   | { name: 'local' }
   | { name: 'downloads' }
   | { name: 'subs' }
+  | { name: 'pan' }
   | { name: 'settings' }
   | { name: 'detail'; siteKey: string; item: Item }
   | {
@@ -62,9 +64,11 @@ type Route =
          * 都要重新请求一次源站（慢且可能失败），而用户点进来时
          * 详情页手里已经有完整列表了，直接带过来即可。
          */
-        episodes?: Array<{ name: string; url: string }>
+        episodes?: Array<{ name: string; url: string; source?: string }>
         /** 当前集在 episodes 里的下标 */
         episodeIndex?: number
+        /** 当前集所属线路名（TVBox 的 vod_play_from）；续播/换集时当 play flag */
+        episodeSource?: string
         /** 上次播放到的位置（毫秒）——历史续播用 */
         positionMs?: number
         /**
@@ -75,6 +79,10 @@ type Route =
          * 历史续播没有这个字段 —— 那时只有 `episodeUrl`（源站标识）。
          */
         playUrl?: string
+        /** 直链请求头（网盘源代理需 Cookie/Referer/UA） */
+        playHeaders?: Record<string, string>
+        /** 源声明的媒体类型 */
+        playContentType?: string
         /** 直播标记：进度条/快进不生效，标题显示台名 */
         isLive?: boolean
         /** 直播流的真实地址（已解析，可能经过组播中继） */
@@ -139,6 +147,7 @@ const NAV_OF: Record<string, NavKey | null> = {
   local: 'local',
   downloads: 'downloads',
   subs: 'subs',
+  pan: 'pan',
   settings: 'settings',
   search: null,
   detail: null,
@@ -159,6 +168,13 @@ export default function App() {
 
   useEffect(() => {
     setTermsOk(hasAcceptedTerms())
+    // 首屏画完后告诉后端「UI 已就绪」：启动期窗口兜底立即停手，
+    // 否则用户刚打开就点最小化会被兜底逻辑反复 show 回来。
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        void uiReady().catch(() => undefined)
+      })
+    })
     // 版本号从后端取（弹窗里要显示），失败就用打包版本兜底
     void appInfo()
       .then((i) => setVer(i.version))
@@ -188,6 +204,7 @@ export default function App() {
       else if (key === 'local') dispatch({ type: 'reset', route: { name: 'local' } })
       else if (key === 'downloads') dispatch({ type: 'reset', route: { name: 'downloads' } })
       else if (key === 'subs') dispatch({ type: 'reset', route: { name: 'subs' } })
+      else if (key === 'pan') dispatch({ type: 'reset', route: { name: 'pan' } })
       else dispatch({ type: 'reset', route: { name: 'settings' } })
     },
     [],
@@ -320,6 +337,7 @@ export default function App() {
                     pic: e.pic,
                     episodeName: e.episodeName,
                     episodeUrl: e.episodeUrl,
+                    episodeSource: e.source,
                     // 上次看到哪儿了：播放页会在这里起播，而不是从 00:00
                     positionMs: e.positionMs,
                   },
@@ -395,6 +413,10 @@ export default function App() {
             />
           ) : null}
 
+          {top.name === 'pan' ? (
+            <PanPage onBack={back} toast={pushToast} />
+          ) : null}
+
           {top.name === 'subs' ? (
             <SubsPage onBack={back} onGotoVod={() => goNav('vod')} toast={pushToast} />
           ) : null}
@@ -404,6 +426,7 @@ export default function App() {
           {top.name === 'search' ? (
             <SearchPage
               initialKeyword={top.keyword}
+              searchAll={top.scopeAll === true}
               onBack={back}
               onOpenItem={(siteKey, item) => push({ name: 'detail', siteKey, item })}
               toast={pushToast}
@@ -419,6 +442,7 @@ export default function App() {
               onBack={back}
               onPlayed={(ctx) => push({ name: 'player', ctx })}
               onOpenDetail={(sk, it) => push({ name: 'detail', siteKey: sk, item: it })}
+              // 2026-12-23：搜索结果页必须跟随「当前订阅」，不再强制跨全部订阅
               onSearchOther={(kw) => push({ name: 'search', keyword: kw })}
               toast={pushToast}
             />

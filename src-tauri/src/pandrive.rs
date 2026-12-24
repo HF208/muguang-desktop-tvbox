@@ -305,12 +305,65 @@ pub fn sync_cookie_file_in(
     Some(path)
 }
 
+/// 从已保存的网盘账号里取某个站点的整条 Cookie（给宿主侧免转存直链接口用）。
+///
+/// `site` 为小写站名（`quark` / `uc` / `baidu`）。UC 的 `uctv` 与 `uc` 共用凭据：
+/// 先找同名，再给 UC 退回 `uctv`。Cookie 为空视同没有。
+pub fn pick_cookie_for_site(accounts: &PanAccounts, site: &str) -> Option<String> {
+    let want = site.trim().to_ascii_lowercase();
+    let mut candidates: Vec<&str> = vec![];
+    match want.as_str() {
+        "quark" => candidates.push("quark"),
+        "uc" => candidates.extend(["uc", "uctv"]),
+        "baidu" => candidates.push("baidu"),
+        _ => candidates.push(want.as_str()),
+    }
+    for id in candidates {
+        if let Some(a) = accounts.get(id) {
+            if !a.cookie.trim().is_empty() {
+                return Some(a.cookie.clone());
+            }
+        }
+    }
+    None
+}
+
 /// 把全部账号同步成 cookie 文件，返回成功写入的数量。
 pub fn sync_all_cookie_files(accounts: &PanAccounts) -> usize {
     accounts
         .values()
         .filter(|a| sync_cookie_file(a).is_some())
         .count()
+}
+
+/// 只补写**缺失或为空**的 cookie 文件（启动时用），返回写入数量。
+///
+/// 与 `sync_all_cookie_files` 的区别：**不覆盖已存在的文件**。
+/// 原因（2026-12-23 实证）：jar 运行时会用 Set-Cookie 刷新 __puus 并回写
+/// `uc_cookie.txt` 等文件，使 UC「无限」能拿到 4K 原画直链；若每次启动都用
+/// prefs 里的旧 cookie 覆盖它，UC 就会退化成非会员提示片（15MB）。
+/// 启动时只负责「把被系统清理掉的文件补回来」，已有的让 jar 自己维护。
+pub fn sync_missing_cookie_files(accounts: &PanAccounts) -> usize {
+    let dir = cookie_dir();
+    let mut n = 0usize;
+    for account in accounts.values() {
+        let Some(file) = COOKIE_FILES
+            .iter()
+            .find(|(id, _)| id.eq_ignore_ascii_case(account.id.trim()))
+            .map(|(_, f)| *f)
+        else {
+            continue;
+        };
+        let path = dir.join(file);
+        let exists_nonempty = std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false);
+        if exists_nonempty {
+            continue;
+        }
+        if sync_cookie_file(account).is_some() {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// 删除某个网盘对应的 cookie 文件（退出登录时用）。

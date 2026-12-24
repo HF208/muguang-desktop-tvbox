@@ -373,12 +373,13 @@ async function download(url, workDir) {
   const dir = workDir || path.join(process.cwd(), '.mediahub-cache');
   await mkdir(dir, { recursive: true });
   const target = path.join(dir, safeName(url));
+  const hadCache = existsSync(target);
   try {
     // 命中缓存：远程源本身很少变化，缓存到 workDir 由主控决定何时清理
-    if (existsSync(target)) {
+    if (hadCache) {
       log('DEBUG', `using cached spider ${target}`);
       // 命中缓存也要补一次改写：老版本落盘的文件里 assets:// 还没被替换，
-      // 否则「清过缓存之前能用、之后又坏」这种问题会很难复现。
+      // 否则「清过缓存之前能用、之后又坏」这种问题很难复现。
       await rewriteFileInPlace(target);
       // 缓存命中也补一次依赖：早期版本只存了主文件，依赖可能缺失
       await fetchRelativeDeps(target, url, dir, 2);
@@ -387,39 +388,62 @@ async function download(url, workDir) {
   } catch { /* 忽略 */ }
 
   const fetchUrl = normalizeUrl(url);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    // ## 必须带浏览器 UA 和 Referer
-    //
-    // 踩过的坑：这里原本是裸 `fetch(url)`，Node 默认发
-    // `User-Agent: node`（或干脆没有）。这些规则站/图床大多挂了
-    // WAF，看到非浏览器 UA 直接 403 —— 我们看到的错误就是
-    // `failed to prepare spider source: HTTP 403`。
-    //
-    // 后果比「这个源坏了」严重得多：引擎脚本下不来 →
-    // `capabilities` 空集 → **所有方法都回 Unsupported** →
-    // 界面上报「该源不支持 search 操作」，看起来像源本身没实现搜索，
-    // 实际只是文件没下载成功。
-    //
-    // 实测受害站点：茫（403）、优酷弹幕（403）、爱奇艺弹幕（403）。
-    const resp = await fetch(fetchUrl, {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: scriptFetchHeaders(fetchUrl),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const source = await resp.text();
-    // 落盘前先改写 assets://，保证后面 import 一定走得通
-    await writeFile(target, rewriteAssetsImports(source), 'utf8');
-    log('INFO', `downloaded spider ${url} -> ${target}`);
-    await fetchRelativeDeps(target, url, dir, 2);
-    return target;
-  } finally {
-    clearTimeout(timer);
+  // ## 下载重试（2026-12-23 提高 js/drpy 加载成功率）
+  //
+  // 之前只 fetch 一次、15s 超时；一次网络抖动/超时就让整个源以空
+  // capabilities 失败（界面：该源不支持 search）。现在最多尝试 4 次，
+  // 每次 20s 超时，间隔递增（0.4/0.8/1.2s）。
+  // 全部失败时：若磁盘上已有旧版本缓存（hadCache），退回旧缓存继续用，
+  // 而不是直接报错 —— 总比整个源不可用强。
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      // ## 必须带浏览器 UA 和 Referer
+      //
+      // 踩过的坑：这里原本是裸 `fetch(url)`，Node 默认发
+      // `User-Agent: node`（或干脆没有）。这些规则站/图床大多挂了
+      // WAF，看到非浏览器 UA 直接 403 —— 我们看到的错误就是
+      // `failed to prepare spider source: HTTP 403`。
+      //
+      // 后果比「这个源坏了」严重得多：引擎脚本下不来 →
+      // `capabilities` 空集 → **所有方法都回 Unsupported** →
+      // 界面上报「该源不支持 search 操作」，看起来像源本身没实现搜索，
+      // 实际只是文件没下载成功。
+      //
+      // 实测受害站点：茫（403）、优酷弹幕（403）、爱奇艺弹幕（403）。
+      const resp = await fetch(fetchUrl, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: scriptFetchHeaders(fetchUrl),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const source = await resp.text();
+      if (!source || source.trim().length < 20) throw new Error(`empty body (${source?.length || 0})`);
+      // 落盘前先改写 assets://，保证后面 import 一定走得通
+      await writeFile(target, rewriteAssetsImports(source), 'utf8');
+      log('INFO', `downloaded spider ${url} -> ${target}${attempt > 0 ? ` (attempt ${attempt + 1}/4)` : ''}`);
+      await fetchRelativeDeps(target, url, dir, 2);
+      return target;
+    } catch (e) {
+      lastErr = e;
+      log('WARN', `download spider attempt ${attempt + 1}/4 failed: ${e?.name || 'Error'}: ${e?.message || e}`);
+    } finally {
+      clearTimeout(timer);
+    }
+    await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
   }
+  if (hadCache && existsSync(target)) {
+    log('WARN', `download failed (${lastErr?.message || lastErr}); fallback to cached spider ${target}`);
+    try {
+      await rewriteFileInPlace(target);
+      await fetchRelativeDeps(target, url, dir, 2);
+    } catch { /* 忽略 */ }
+    return target;
+  }
+  throw lastErr || new Error('download failed');
 }
-
 /**
  * 就地把某个已落盘脚本里的 `assets://` 改写掉（幂等）。
  *
@@ -512,22 +536,38 @@ async function fetchRelativeDeps(filePath, baseUrl, dir, depth) {
       continue;
     }
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
-      try {
-        const resp = await fetch(normalizeUrl(depUrl), {
-          signal: controller.signal,
-          redirect: 'follow',
-          headers: scriptFetchHeaders(depUrl),
-        });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const depSrc = await resp.text();
-        await writeFile(depPath, depSrc, 'utf8');
-        log('INFO', `downloaded dep ${depUrl} -> ${depPath}`);
-        await fetchRelativeDeps(depPath, depUrl, dir, depth - 1);
-      } finally {
-        clearTimeout(timer);
+      // ## 依赖下载重试（2026-12-23）
+      //
+      // 依赖（如 ./jsencrypt.js、./模板.js、drpy-core-lite.min.js）拿不到，
+      // 主脚本 import 时就会 "Cannot find module" → 整源空 capabilities。
+      // 之前每个依赖只试一次 15s；现在每个依赖最多 3 次 × 20s，间隔递增。
+      let lastDepErr = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
+        try {
+          const resp = await fetch(normalizeUrl(depUrl), {
+            signal: controller.signal,
+            redirect: 'follow',
+            headers: scriptFetchHeaders(depUrl),
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const depSrc = await resp.text();
+          if (!depSrc || depSrc.trim().length < 10) throw new Error(`empty dep (${depSrc?.length || 0})`);
+          await writeFile(depPath, depSrc, 'utf8');
+          log('INFO', `downloaded dep ${depUrl} -> ${depPath}${attempt > 0 ? ` (attempt ${attempt + 1}/3)` : ''}`);
+          await fetchRelativeDeps(depPath, depUrl, dir, depth - 1);
+          return;
+        } catch (e) {
+          lastDepErr = e;
+          log('WARN', `failed to fetch dep ${depUrl} (attempt ${attempt + 1}/3): ${e?.message || e}`);
+        } finally {
+          clearTimeout(timer);
+        }
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
       }
+      log('WARN', `giving up dep ${depUrl}: ${lastDepErr?.message || lastDepErr}`);
+      return;
     } catch (e) {
       // 单个依赖失败不致命：主脚本可能只在某些分支用到它
       log('WARN', `failed to fetch dep ${depUrl}: ${e?.message || e}`);

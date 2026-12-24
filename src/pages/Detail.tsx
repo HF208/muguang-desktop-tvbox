@@ -32,10 +32,16 @@ interface DetailProps {
     siteKey: string; vodId: string; vodName: string; pic?: string
     /** 源站剧集**标识**（喂给 play() 才有直链）——历史记录存这个 */
     episodeName: string; episodeUrl: string
+    /** 当前集所属线路名（vod_play_from）；网盘 JAR 源续播时当 play flag */
+    episodeSource?: string
     /** 已解析好的可播直链（详情页为了确认可播已调过 play） */
     playUrl?: string
+    /** 直链所需的请求头（网盘源代理必须带 Cookie/Referer/UA，否则 403） */
+    playHeaders?: Record<string, string>
+    /** 源声明的媒体类型 */
+    playContentType?: string
     /** 当前线路的完整剧集（播放器内切上下集/选集用） */
-    episodes?: Array<{ name: string; url: string }>
+    episodes?: Array<{ name: string; url: string; source?: string }>
     /** 当前集在 episodes 中的下标 */
     episodeIndex?: number
   }) => void
@@ -63,7 +69,12 @@ export function DetailPage({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(false)
-  const [picking, setPicking] = useState<{ ep: string; urls: PlayUrl[] } | null>(null)
+  const [picking, setPicking] = useState<{
+    ep: string
+    urls: PlayUrl[]
+    epUrl?: string
+    lineName?: string
+  } | null>(null)
   const [busy, setBusy] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   /** 上次看到哪：用于「接着看」提示与集数高亮 */
@@ -198,11 +209,15 @@ export function DetailPage({
     }
   }, [siteKey, item.id, onSearchOther])
 
-  const openEpisode = async (epUrl: string, epName: string) => {
+  /**
+   * `lineName` 是该集所属线路名（`vod_play_from`）：网盘 JAR 源要靠它判断
+   * 夸克/UC/百度，必须和剧集标识一起传给 `play(siteKey, flag, line)`。
+   */
+  const openEpisode = async (epUrl: string, epName: string, lineName?: string) => {
     if (busy) return
     setBusy(true)
     try {
-      const urls = await play(siteKey, epUrl)
+      const urls = await play(siteKey, epUrl, lineName)
       /**
        * 只要求「有 url」，不再强制 parse===0。
        *
@@ -233,9 +248,9 @@ export function DetailPage({
         return
       }
       if (playable.length === 1) {
-        await startPlay(playable[0], epName)
+        await startPlay(playable[0], epName, epUrl, lineName)
       } else {
-        setPicking({ ep: epName, urls: playable })
+        setPicking({ ep: epName, urls: playable, epUrl, lineName })
       }
     } catch (e) {
       // 播放地址获取本身抛错（源内部异常、超时）也走兜底
@@ -253,11 +268,11 @@ export function DetailPage({
    * 流程：先 play 拿到真实可播地址 → 交给后端下载。
    * 不能直接下 `ep.url` —— 那通常是一个**跳转页**而不是媒体文件。
    */
-  const startDownload = async (epUrl: string, epName: string) => {
+  const startDownload = async (epUrl: string, epName: string, lineName?: string) => {
     if (downloads[epName]) return
     setBusy(true)
     try {
-      const urls = await play(siteKey, epUrl)
+      const urls = await play(siteKey, epUrl, lineName)
       const first = urls.find((u) => u.url && u.url.startsWith('http'))
       if (!first) {
         toast('这一集拿不到下载地址', 'error')
@@ -356,14 +371,14 @@ export function DetailPage({
         : line.list.find((e) => e.name === epName)
       if (!want) continue
       try {
-        const urls = await play(siteKey, want.url)
+        const urls = await play(siteKey, want.url, line.name)
         const first = urls.find((u) => u.url && u.url.startsWith('http'))
         if (!first) continue
         // 切到这条线路（界面上的选中态也要跟着变，否则用户看到的
         // 是「还在原线路」但实际播的是另一条）
         setLineIdx(i)
         toast(`原线路无地址，已切到「${line.name || `线路 ${i + 1}`}」`, 'ok')
-        await startPlay(first, want.name)
+        await startPlay(first, want.name, want.url, line.name)
         return true
       } catch {
         continue
@@ -394,12 +409,12 @@ export function DetailPage({
           if (eps.length === 0) continue
           // 找同名/同序号的集
           const want = eps.find((e) => e.name === epName) ?? eps[0]
-          const urls = await play(c.siteKey, want.url)
+          const urls = await play(c.siteKey, want.url, want.source)
           const first = urls.find((u) => u.url && u.url.startsWith('http'))
           if (!first) continue
           setSwitchHint('')
           toast(`已切到「${c.siteName}」播放`, 'ok')
-          await startPlay(first, want.name)
+          await startPlay(first, want.name, want.url, want.source)
           return true
         } catch {
           continue
@@ -427,13 +442,22 @@ export function DetailPage({
    * - 这里只负责把地址和上下文传给播放页
    * - 由播放页决定用内置内核还是回落 mpv（只在需要时启动 mpv）
    */
-  const startPlay = async (u: PlayUrl, epName: string, epFlag?: string) => {
+  const startPlay = async (
+    u: PlayUrl,
+    epName: string,
+    epFlag?: string,
+    lineName?: string,
+  ) => {
     try {
       setPicking(null)
       // 把当前线路的完整剧集列表一起带进播放页：
       // 播放器要靠它做「上一集/下一集」和「选集面板」。
       // 不这么做的话，每换一集都得回源站重新拉一次详情（慢且易失败）。
-      const list = (activeLine?.list ?? []).map((e) => ({ name: e.name, url: e.url }))
+      const list = (activeLine?.list ?? []).map((e) => ({
+        name: e.name,
+        url: e.url,
+        source: e.source,
+      }))
       const idx = list.findIndex((e) => e.name === epName)
       // `epFlag` 是这一集在源站里的**剧集标识**（`episodes[].url`），
       // 和解析后的直链 `u.url` 是两回事。历史记录要存标识：
@@ -448,7 +472,13 @@ export function DetailPage({
         episodeName: epName,
         // 先给直链让这一集立刻能播；标识另存一份供历史使用
         episodeUrl: flag ?? u.url,
+        // 线路名：网盘 JAR 源续播/换集时要靠它当 flag
+        episodeSource: lineName ?? activeLine?.name ?? '',
         playUrl: u.url,
+        // 网盘/官源直链往往要带 Cookie/Referer/UA：详情页已经拿到了，必须一并
+        // 带进播放页，否则播放页以为“已是直链”跳过 play()，头就丢了 → 403。
+        playHeaders: u.headers ?? {},
+        playContentType: u.contentType,
         episodes: list.length > 0 ? list : undefined,
         episodeIndex: idx >= 0 ? idx : undefined,
       })
@@ -897,7 +927,11 @@ export function DetailPage({
                       const ep = (data?.episodes ?? []).find(
                         (e) => e.name === hist.episodeName,
                       )
-                      void openEpisode(ep?.url ?? hist.episodeUrl, hist.episodeName)
+                      void openEpisode(
+                        ep?.url ?? hist.episodeUrl,
+                        hist.episodeName,
+                        ep?.source ?? hist.source,
+                      )
                     }}
                   >
                     <IconPlay size={16} />
@@ -969,7 +1003,7 @@ export function DetailPage({
                             .filter(Boolean)
                             .join(' ')}
                           disabled={busy}
-                          onActivate={() => void openEpisode(ep.url, ep.name)}
+                          onActivate={() => void openEpisode(ep.url, ep.name, ep.source)}
                           ariaLabel={ep.name}
                         >
                           {/*
@@ -1019,7 +1053,7 @@ export function DetailPage({
                           <button
                             type="button"
                             className="detail__ep-dl"
-                            onClick={() => void startDownload(ep.url, ep.name)}
+                            onClick={() => void startDownload(ep.url, ep.name, ep.source)}
                             title="下载这一集到本地"
                           >
                             ↓
@@ -1047,7 +1081,7 @@ export function DetailPage({
                   id={`detail-line-${i}`}
                   group="lines"
                   className="detail__line-item"
-                  onActivate={() => void startPlay(u, picking.ep)}
+                  onActivate={() => void startPlay(u, picking.ep, picking.epUrl, picking.lineName)}
                 >
                   <IconPlay size={16} />
                   <span className="u-ellipsis">{u.name || `线路 ${i + 1}`}</span>

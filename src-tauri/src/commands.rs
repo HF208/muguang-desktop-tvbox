@@ -191,6 +191,7 @@ pub async fn rename_subscription(
 #[tauri::command]
 pub async fn toggle_subscription(
     state: State<'_, Arc<AppState>>,
+    app: AppHandle,
     id: String,
     enabled: bool,
 ) -> Result<Subscription> {
@@ -199,6 +200,8 @@ pub async fn toggle_subscription(
         "config",
         &format!("订阅 {} 已{}", sub.name, if enabled { "启用" } else { "停用" }),
     );
+    // 停用/启用都改变了当前订阅可见的站点集合：清理不在当前订阅里的旧运行时
+    cleanup_runtimes_after_switch(&state, &app, &format!("toggle {id} enabled={enabled}")).await;
     Ok(sub)
 }
 
@@ -227,11 +230,55 @@ pub async fn set_sub_auto_update(
 #[tauri::command]
 pub async fn set_active_subscription(
     state: State<'_, Arc<AppState>>,
+    app: AppHandle,
     id: String,
 ) -> Result<()> {
+    let before = state.config.active_id().await;
     state.config.set_active(&id).await?;
     state.logger.info("config", &format!("当前订阅已切换为 {id}"));
+
+    // ## 切换后清理上一个订阅的源进程（2026-12-23）
+    //
+    // 用户反馈：反复切换订阅后再换别的订阅会出现竞态（拿不到进程槽位、
+    // JVM 并发上限、或取流落到旧宿主上 9978 端口/session 对不上）。
+    // 根因是旧订阅的 py/js/drpy 独占进程与共享 JVM 宿主在切换后仍驻留。
+    if before != id {
+        cleanup_runtimes_after_switch(&state, &app, &format!("{before} -> {id}")).await;
+    }
     Ok(())
+}
+
+
+/// 当前订阅变化后的源进程清理（切换/停用/删除时共用）。
+///
+/// 见 `set_active_subscription` 的说明：保留当前订阅站点 + 内置源，
+/// 其余独占进程 kill、旧共享 JVM 整只 kill、旧站点条目移出池，并清搜索缓存。
+async fn cleanup_runtimes_after_switch(state: &Arc<AppState>, app: &AppHandle, why: &str) {
+    let merged = state.config.merged().await;
+    let act = state.config.active_id().await;
+    let keep: Vec<crate::model::SourceSpec> = merged
+        .sites
+        .iter()
+        .filter(|s| s.origin == act)
+        .cloned()
+        .collect();
+    let keep_keys: Vec<String> = keep.iter().map(|s| s.key.clone()).collect();
+    for s in keep {
+        state.pool.register(s).await;
+    }
+    let exe_root = state.exe_root().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let _ = crate::builtin::ensure_registered(&state.pool, &exe_root).await;
+
+    let (killed_procs, killed_hosts) = state.pool.kill_runtimes_except(&keep_keys).await;
+    state.logger.info(
+        "config",
+        &format!(
+            "订阅变更（{why}）后清理旧运行时：关闭独占进程 {killed_procs} 个、旧共享 JVM {killed_hosts} 个（保留当前订阅 {act} 的 {} 个站点 + 内置源）",
+            keep_keys.len()
+        ),
+    );
+    caches::clear_all();
+    let _ = app.emit("sub://runtime-cleaned", serde_json::json!({ "why": why }));
 }
 
 /// 读取当前在用的订阅 id（空串表示没有可用订阅）。
@@ -241,8 +288,13 @@ pub async fn active_subscription(state: State<'_, Arc<AppState>>) -> Result<Stri
 }
 
 #[tauri::command]
-pub async fn remove_subscription(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
+pub async fn remove_subscription(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    id: String,
+) -> Result<()> {
     state.config.remove(&id).await?;
+    cleanup_runtimes_after_switch(&state, &app, &format!("remove {id}")).await;
     Ok(())
 }
 
@@ -767,6 +819,7 @@ pub struct SiteCategory {
 /// 重复调用是安全的（窗口已显示时 show/focus 无副作用）。
 #[tauri::command]
 pub async fn ui_ready(window: tauri::Window, state: State<'_, Arc<AppState>>) -> Result<()> {
+    crate::state::UI_READY.store(true, std::sync::atomic::Ordering::SeqCst);
     state.logger.info("boot", "前端首帧就绪，显示窗口");
     let _ = window.show();
     let _ = window.unminimize();
@@ -1343,6 +1396,7 @@ pub async fn play(
     state: State<'_, Arc<AppState>>,
     site_key: String,
     flag: String,
+    line: Option<String>,
 ) -> Result<Vec<PlayUrl>> {
     // ## 播放地址缓存
     //
@@ -1355,7 +1409,8 @@ pub async fn play(
     // 3 分钟 TTL：覆盖上面这些来回操作，又不会用到已过期的 token。
     let cache = caches::play();
 
-    let cache_key = format!("{site_key}\u{1}{flag}");
+    let line_key = line.as_deref().unwrap_or("").trim().to_string();
+    let cache_key = format!("{site_key}\u{1}{line_key}\u{1}{flag}");
 
     // ## 站点的 playerType 必须在**任何**返回路径上注入
     //
@@ -1404,7 +1459,18 @@ pub async fn play(
     // 之前这里传的是 `None`，sidecar 收到 `id=""`，源返回
     // `{parse:1, url:""}` 被前端过滤掉（要求 parse==0）→ 弹「没有可用地址」，
     // 用户看到的就是「点了不出播放页」。
-    let res = rt.play(&flag, Some(&flag)).await;
+    // ## TVBox 的 `playerContent(flag, id)`：flag 是**线路名**，id 才是剧集标识
+    //
+    // 网盘 JAR 源（PanWebShare 系）的 `playerContent` 用第一个参数 flag 判断
+    // 当前是哪条线路：`flag.contains("夸克")` / `"UC"` / `"百度"` …，
+    // 第二个参数 id 才是要解析的那一集（如 `xxx__fs_id`）。
+    // 之前这里把剧集标识同时当 flag 和 id 传，JAR 源在 flag 里认不出线路，
+    // 直接返回空串 —— 日志表现就是「源返回 play：url=Null → 播放 ok：0 条地址」。
+    // 前端现在会带上 line（来自 `vod_play_from` 的线路名）；缺失时保持旧行为，
+    // 非 JAR 运行时（py/js/采集站）仍把剧集标识当 flag，不受影响。
+    let is_jar = rt.spec().kind == RuntimeKind::Jar;
+    let play_flag = jar_play_flag(line.as_deref(), &flag, is_jar);
+    let res = rt.play(&play_flag, Some(&flag)).await;
     let elapsed = (crate::runtime::sidecar::now_ms() - started) as u64;
     state
         .pool
@@ -1432,7 +1498,7 @@ pub async fn play(
             if should_retry {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 let rt2 = state.pool.acquire(&site_key).await?;
-                match rt2.play(&flag, Some(&flag)).await {
+                match rt2.play(&play_flag, Some(&flag)).await {
                     Ok(v) => Ok(v),
                     // 重试仍失败：保留第一次的结果（空或错误）
                     // 让上层按原有逻辑处理（触发自动换源）
@@ -1466,8 +1532,19 @@ pub async fn play(
     // 认出哔哩的 ep 号就调官方接口换成 CDN 直链，连 Referer 一起返回。
     // 失败（芒果、或接口抽风）就保持原样，让上层继续原有链路 ——
     // 这只是新增一条更好的路，不改变原有行为。
+    // ## 网盘「无限」线路 = 免转存直链云播（宿主侧升级）
+    //
+    // 用户口径（2026-12-22）：无限模式**不转存**，直接云播；原画模式才是转存。
+    // jar 的「夸克无限 / UC无限」`playerContent` 返回的是它自己 JVM 里的本机代理
+    // `http://127.0.0.1:9978/proxy?do=pan&type=2&site=quark&shareId=…&fileId=…&fileToken=…`
+    // （夸克 `w.hh` → 官方 `file/download`，UC `B.ff` → 官方 `file/download`，都不调
+    // `sharepage/save`）。这层 JVM 管道实测会 `Connection reset by peer` / `Read end dead`，
+    // 长片拖动不稳。这里把它升级为宿主自己的直链/宿主 StreamProxy：
+    //   · 夸克：用同一组 `pwd_id/fid/file_token` 直接向官方换 CDN `download_url`；
+    //   · UC / 夸克接口临时失败：宿主 StreamProxy 以 jar 本机代理为上游（源仍是无限协议）；
+    //   · 百度无限：免转存直链已被百度风控（errno=2/118），**明确报错**，绝不回退「原画（转存）」。
     let res = match res {
-        Ok(v) => Ok(enrich_with_official(&state, site_key.clone(), v).await),
+        Ok(v) => upgrade_pan_wuxian(&state, line.as_deref().unwrap_or(&play_flag), v).await,
         Err(e) => Err(e),
     };
 
@@ -1484,6 +1561,121 @@ pub async fn play(
     // Site 配置只在后端有；前端若再查一次快照会多一次 IPC，
     // 还可能碰上快照未加载完的时序问题。
     res.map(with_player_type)
+}
+
+/// 把网盘「无限（免转存直链云播）」线路的 jar 本机代理升级成宿主层可播地址。
+///
+/// 仅处理 `pan_cloud::is_local_pan_direct_proxy` 认定的 `type=2` 本机代理；
+/// 其它地址（普通 CDN、m3u8、哔哩/芒果官方流、原画转存代理…）原样返回。
+async fn upgrade_pan_wuxian(
+    state: &Arc<AppState>,
+    line: &str,
+    v: Vec<crate::model::PlayUrl>,
+) -> crate::error::Result<Vec<crate::model::PlayUrl>> {
+    let mut out = Vec::with_capacity(v.len());
+    for mut u in v {
+        // ## UC 普画（TV 转码 HLS）经宿主 StreamProxy 转发
+        //
+        // jar 的「UC普画」返回 `https://video-play-*.drive.uc.cn/qv/…/media.m3u8`
+        // 加 Cookie/Referer/UA 头。内置 hls.js 的 XHR 不允许设置 Cookie/UA 头，
+        // 直接交给它会 403/鉴权失败；mpv 虽然能带，但 m3u8 里的分片也要同一组头。
+        // 用宿主流代理统一转发清单与分片：上游带 jar 的 UA/Cookie/Referer，
+        // 前端拿本地 `/s/…` 地址即可播放。仅限 UC CDN 的 m3u8，不影响其它源。
+        let is_uc_hls = (line.contains("UC") || line.contains("uc"))
+            && (u.url.contains(".drive.uc.cn/") || u.url.contains("video-play-"))
+            && (u.url.contains(".m3u8") || u.url.contains("/qv/"));
+        if is_uc_hls && !crate::pan_cloud::is_local_pan_direct_proxy(&u.url) {
+            match state.stream_proxy.route(&u.url, &u.headers).await {
+                Ok(local) => {
+                    state.logger.info(
+                        "play",
+                        &format!(
+                            "UC 普画（TV 转码 HLS）经宿主代理：{} → {}",
+                            truncate(&u.url, 70),
+                            truncate(&local, 60)
+                        ),
+                    );
+                    u.url = local;
+                    u.headers = std::collections::HashMap::new();
+                    u.parse = 0;
+                    u.preview = false;
+                    u.real_secs = None;
+                    out.push(u);
+                    continue;
+                }
+                Err(e) => {
+                    state.logger.warn(
+                        "play",
+                        &format!("UC 普画 HLS 登记宿主代理失败（{line}）：{e}"),
+                    );
+                }
+            }
+        }
+        if !crate::pan_cloud::is_local_pan_direct_proxy(&u.url) {
+            out.push(u);
+            continue;
+        }
+        // 只有「无限」才走免转存直连；原画 / 其它模式保持源给的代理（转存）不动。
+        if !crate::pan_cloud::is_wuxian_direct(line, &u.url) {
+            out.push(u);
+            continue;
+        }
+        let prefs = state.config.prefs().await;
+        let account_cookie = crate::pandrive::pick_cookie_for_site(
+            &prefs.pan_accounts,
+            crate::pan_cloud::pan_site_of(line, &u.url).unwrap_or(""),
+        );
+        match crate::pan_cloud::upgrade_wuxian(
+            &state.stream_proxy,
+            line,
+            &u.url,
+            &u.headers,
+            account_cookie.as_deref(),
+        )
+        .await
+        {
+            Ok(c) => {
+                state.logger.info(
+                    "play",
+                    &format!(
+                        "网盘无限直连云播：{} → {}（上游 {}）",
+                        c.how,
+                        truncate(&c.url, 60),
+                        truncate(&c.upstream, 80)
+                    ),
+                );
+                u.url = c.url;
+                u.headers = c.headers;
+                u.parse = 0;
+                u.preview = false;
+                u.real_secs = None;
+                out.push(u);
+            }
+            Err(e) => {
+                // 不把不可播的「无限」代理塞给播放器，也不用「原画（转存）」顶替：
+                // 直接给出可读错误，让前端走换线路/换源，由用户自己选是否要转存。
+                state.logger.warn(
+                    "play",
+                    &format!("网盘无限免转存直连不可用（{line}）：{e}"),
+                );
+                return Err(e);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 选择传给 `SourceRuntime::play(flag, id)` 的第一个参数（TVBox 的 flag）。
+///
+/// JAR 网盘源要求 flag = 线路名；没有线路名（老数据 / 历史记录）时退回剧集
+/// 标识本身，与非 JAR 运行时保持一致。`line` 为空白视同缺失。
+fn jar_play_flag(line: Option<&str>, episode_id: &str, is_jar: bool) -> String {
+    if is_jar {
+        if let Some(l) = line.map(str::trim).filter(|s| !s.is_empty()) {
+            return l.to_string();
+        }
+    }
+    episode_id.to_string()
 }
 
 // ───────────────────────── 直播 ─────────────────────────
@@ -2064,42 +2256,56 @@ fn spawn_player_progress(
     player: Arc<crate::player::MpvPlayer>,
     app: AppHandle,
 ) {
+    // ## 单实例（2026-12-23）
+    //
+    // 之前每次 player_open 都 spawn 一条 250ms 的推送循环：换集/连播时
+    // 几条循环并存，新旧快照交错发给前端（上一集的 eof/pos 残留），
+    // 导致 mpv 内核连环自动跳集 + player_open 重叠「mpv 连接已断开」。
+    // 这里保证全局只有一条进度推送循环：已在运行就直接返回。
+    // 循环**常驻不退出**（空闲时只读状态、有变化才 emit），
+    // 避免「旧循环刚因 !open 退出、新 open 的 spawn 被旧标志挡掉」的竞态
+    // ——那会让新一集再也没有任何进度推送（时长/进度永远停住）。
+    static PROGRESS_RUNNING: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering;
+    if PROGRESS_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
-        let mut idle_rounds = 0u32;
-        // 上一轮是否已经播完。用来在 eof 变化的一瞬间**强制广播**，
-        // 见下面 paused 静默逻辑旁边的说明。
-        let mut last_eof = false;
+        // 上一轮广播出去的关键字段快照（签名）。
+        // 只要其中任何一项变化就广播：
+        //   · 播放中 position 每 250ms 都在变 → 照常约 4 次/秒；
+        //   · 暂停静止时签名不变 → 不发 IPC，省流量；
+        //   · 暂停中拖动进度条 → position 变了 → 立刻广播新位置，
+        //     滑块不会弹回旧值（原来暂停 2 秒后推送就永久静默，拖动后
+        //     前端永远收不到新位置 = 「进度条不随拖动同步」）；
+        //   · 换集后 duration / file_loaded / paused 变化 → 立刻广播新时长。
+        let mut last_sig: Option<(
+            i64, i64, bool, bool, bool, i32, bool, i64, i64, usize,
+        )> = None;
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             let s = player.state().await;
-            // 播放结束就退出，避免空转
             if !s.open {
-                break;
-            }
-            // ## 播完信号不能被「暂停静默」吃掉
-            //
-            // 下面那段为了省 IPC，暂停稳定后就不再广播。但 mpv 播完时
-            // 会**同时**置 `paused = true` 和 `eof = true` —— 如果只广播
-            // 前 8 轮（2 秒），而用户刚好在那一刻没收到，自动连播就
-            // 永远等不到信号了（前端靠 `state.eof` 判断要不要跳下一集）。
-            //
-            // 所以：eof 状态一变就立刻广播，并且重置静默计数。
-            let eof_changed = s.eof != last_eof;
-            last_eof = s.eof;
-            if eof_changed {
-                idle_rounds = 0;
-                let _ = app.emit("player://progress", &s);
+                last_sig = None;
                 continue;
             }
-            // 暂停且位置不动的稳定状态：广播几次后就静默，省 IPC
-            if s.paused {
-                idle_rounds += 1;
-                if idle_rounds > 8 {
-                    continue;
-                }
-            } else {
-                idle_rounds = 0;
+            let sig = (
+                s.position_ms,
+                s.duration_ms,
+                s.paused,
+                s.eof,
+                s.file_loaded,
+                s.volume,
+                s.muted,
+                s.video_width,
+                s.video_height,
+                s.title.len(),
+            );
+            if last_sig == Some(sig) {
+                continue;
             }
+            last_sig = Some(sig);
             let _ = app.emit("player://progress", &s);
         }
     });
@@ -3580,7 +3786,7 @@ pub async fn player_command(
     state: State<'_, Arc<AppState>>,
     cmd: PlayerCommand,
 ) -> Result<PlayerState> {
-    state.player.command(&cmd.action, cmd.value).await
+    state.player.command_full(&cmd.action, cmd.value, cmd.text.as_deref()).await
 }
 
 #[tauri::command]
@@ -3623,6 +3829,7 @@ pub async fn cursor_pos(window: tauri::Window) -> Result<CursorInfo> {
             fn GetCursorPos(p: *mut Point) -> i32;
             fn GetClientRect(hwnd: isize, rc: *mut Rect16) -> i32;
             fn ClientToScreen(hwnd: isize, p: *mut Point) -> i32;
+            fn GetAsyncKeyState(vk: i32) -> i16;
         }
         #[repr(C)]
         #[derive(Default)]
@@ -3636,7 +3843,13 @@ pub async fn cursor_pos(window: tauri::Window) -> Result<CursorInfo> {
         let mut p = Point::default();
         let ok = unsafe { GetCursorPos(&mut p) };
         if ok == 0 {
-            return Ok(CursorInfo { x: 0, y: 0, inside: false });
+            return Ok(CursorInfo {
+                x: 0,
+                y: 0,
+                inside: false,
+                left_down: false,
+                right_down: false,
+            });
         }
 
         // 用窗口客户区的屏幕矩形判断是否在窗口内
@@ -3657,12 +3870,30 @@ pub async fn cursor_pos(window: tauri::Window) -> Result<CursorInfo> {
                 inside = p.x >= tl.x && p.x < br.x && p.y >= tl.y && p.y < br.y;
             }
         }
-        return Ok(CursorInfo { x: p.x, y: p.y, inside });
+        // 鼠标左右键是否按下（mpv 原生子窗口盖住画面时，点击被 mpv 吃掉、
+        // WebView 收不到任何鼠标事件；前端靠轮询这两个键位感知「用户点了画面」，
+        // 用来唤回控制条）。GetAsyncKeyState 最高位为 1 表示当前按下。
+        // VK_LBUTTON = 0x01，VK_RBUTTON = 0x02。
+        let left_down = (unsafe { GetAsyncKeyState(0x01) } as u16 & 0x8000) != 0;
+        let right_down = (unsafe { GetAsyncKeyState(0x02) } as u16 & 0x8000) != 0;
+        return Ok(CursorInfo {
+            x: p.x,
+            y: p.y,
+            inside,
+            left_down,
+            right_down,
+        });
     }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = &window;
-        Ok(CursorInfo { x: 0, y: 0, inside: false })
+        Ok(CursorInfo {
+            x: 0,
+            y: 0,
+            inside: false,
+            left_down: false,
+            right_down: false,
+        })
     }
 }
 
@@ -3680,6 +3911,21 @@ pub async fn set_window_fullscreen(window: tauri::Window, on: bool) -> Result<()
     window
         .set_fullscreen(on)
         .map_err(|e| Error::Internal(format!("切换全屏失败：{e}")))
+}
+
+/// 最小化主窗口（标题栏「最小化」按钮专用）。
+///
+/// 和前端直接调 Tauri window API 相比，这里多记一条日志，
+/// 便于排查「点了最小化又弹回来」时到底是用户操作还是启动兜底。
+#[tauri::command]
+pub async fn window_minimize(
+    window: tauri::Window,
+    state: State<'_, Arc<AppState>>,
+) -> Result<()> {
+    state.logger.info("boot", "用户最小化主窗口");
+    window
+        .minimize()
+        .map_err(|e| Error::Internal(format!("最小化失败：{e}")))
 }
 
 /// 查询窗口**当前真实**的全屏状态。
@@ -3704,6 +3950,10 @@ pub struct CursorInfo {
     pub x: i32,
     pub y: i32,
     pub inside: bool,
+    /// 鼠标左键当前是否按下（mpv 子窗口盖住画面时，前端据此感知点击）
+    pub left_down: bool,
+    /// 鼠标右键当前是否按下
+    pub right_down: bool,
 }
 
 #[tauri::command]
@@ -3776,43 +4026,41 @@ pub async fn runtime_stats(state: State<'_, Arc<AppState>>) -> Result<serde_json
 
 // ───────────────────────── 关于 / 检查更新 ─────────────────────────
 
-/// 软件合集网盘入口。
+/// 软件发布入口（GitHub 仓库 / Releases）。
 ///
-/// ## 为什么是「多个」而不是一个
-///
-/// 网盘各有各的可用性：某家限速、某家要登录、某家链接偶尔失效。
-/// 只挂一个入口，那个入口一有问题用户就完全拿不到新版。
-/// 这里列出全部入口，由用户在「检查更新」里自己挑一个能打开的。
-///
-/// ## 不自动下载安装
-///
-/// 网盘没有稳定的直链 API（要登录态、要过验证、直链有时效），
-/// 而且用户普遍希望自己决定什么时候换版本 —— 所以只负责带到页面。
+/// 2026-12-23 起「检查更新」指向 GitHub 仓库 <https://github.com/HF208/muguang-desktop-tvbox>，
+/// 不再列网盘下载入口。`check_update` 会先查 GitHub Releases API 的最新 tag 与当前版本比较，
+/// 网络不可达时退回只给仓库/Releases 两个静态入口，不会报错。
 pub struct ReleaseMirror {
-    /// 展示名（网盘名）
+    /// 展示名
     pub name: &'static str,
-    /// 分享链接
+    /// 链接
     pub url: &'static str,
-    /// 是否需要提取码/密码（前端提示用）
+    /// 说明（前端提示用）
     pub note: &'static str,
 }
 
-/// 全部发布入口，顺序即展示顺序（第一个为主推）。
+/// GitHub 仓库主页。
+pub const RELEASE_REPO: &str = "https://github.com/HF208/muguang-desktop-tvbox";
+/// GitHub Releases 列表页。
+pub const RELEASE_PAGE: &str = "https://github.com/HF208/muguang-desktop-tvbox/releases";
+/// GitHub 最新 Release API。
+const RELEASE_LATEST_API: &str =
+    "https://api.github.com/repos/HF208/muguang-desktop-tvbox/releases/latest";
+
+/// 静态发布入口，顺序即展示顺序（第一个为主推）。
 pub const RELEASE_MIRRORS: &[ReleaseMirror] = &[
     ReleaseMirror {
-        name: "夸克网盘",
-        url: "https://pan.quark.cn/s/5fba572e59c9",
-        note: "",
+        name: "GitHub Releases",
+        url: RELEASE_PAGE,
+        note: "最新版本都在这里发布",
     },
     ReleaseMirror {
-        name: "迅雷网盘",
-        url: "https://pan.xunlei.com/s/VP8U8lxhZXZsqL7PCOZr1uH1A1?pwd=cin8",
-        note: "提取码 cin8",
+        name: "GitHub 仓库",
+        url: RELEASE_REPO,
+        note: "源码与更新日志",
     },
 ];
-
-/// 主推入口（第一个）。保留给「没有列表时的兜底」使用。
-pub const RELEASE_PAGE: &str = RELEASE_MIRRORS[0].url;
 
 /// 在**应用窗口内**打开一个站内播放页（芒果这类取不到直链的官源）。
 ///
@@ -4002,12 +4250,10 @@ pub struct UpdateInfo {
     pub page: String,
     /// 全部发布入口（网盘列表）
     pub mirrors: Vec<ReleaseMirrorDto>,
-    /// 是否有更新。
-    ///
-    /// 网盘没有可查询的版本 API，所以这里**永远返回 false**，
-    /// 只负责把用户带到发布页自己看 —— 假装知道版本号是骗人的。
-    /// 字段保留是为了前端结构稳定，将来接入真正的版本清单时直接用。
+    /// 是否有更新（GitHub Releases 最新 tag 比当前版本新）。
     pub has_update: bool,
+    /// GitHub 最新 Release 的 tag（查询失败为空串）。
+    pub latest: String,
 }
 
 /// 发布入口的序列化形态。
@@ -4025,19 +4271,97 @@ pub struct ReleaseMirrorDto {
 /// 「当前 v0.1.0，去网盘看看有没有新版」。
 #[tauri::command]
 pub async fn check_update() -> Result<UpdateInfo> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let mut mirrors: Vec<ReleaseMirrorDto> = RELEASE_MIRRORS
+        .iter()
+        .map(|m| ReleaseMirrorDto {
+            name: m.name.to_string(),
+            url: m.url.to_string(),
+            note: m.note.to_string(),
+        })
+        .collect();
+    // 查询 GitHub Releases 最新 tag（失败容忍：网络不通/限流时仍返回静态入口，不报错）
+    let (latest, latest_url, has_update) = match fetch_latest_release().await {
+        Some((tag, url)) => {
+            let has = release_is_newer(&current, &tag);
+            if has {
+                // 有新版本时把「直达最新 Release」放第一位，并把它写进 page
+                mirrors.insert(
+                    0,
+                    ReleaseMirrorDto {
+                        name: format!("GitHub Releases（最新 {tag}）"),
+                        url: url.clone(),
+                        note: "发现新版本，点击打开下载页".to_string(),
+                    },
+                );
+            }
+            (tag, url, has)
+        }
+        None => (String::new(), RELEASE_PAGE.to_string(), false),
+    };
     Ok(UpdateInfo {
-        current: env!("CARGO_PKG_VERSION").to_string(),
-        page: RELEASE_PAGE.to_string(),
-        mirrors: RELEASE_MIRRORS
-            .iter()
-            .map(|m| ReleaseMirrorDto {
-                name: m.name.to_string(),
-                url: m.url.to_string(),
-                note: m.note.to_string(),
-            })
-            .collect(),
-        has_update: false,
+        current,
+        page: latest_url,
+        mirrors,
+        has_update,
+        latest,
     })
+}
+
+/// 拉 GitHub Releases 最新版本：返回 `(tag, html_url)`；任何失败返回 None。
+async fn fetch_latest_release() -> Option<(String, String)> {
+    static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let c = C.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(4))
+            .timeout(std::time::Duration::from_secs(6))
+            .user_agent("Muguang-Updater")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
+    let v: serde_json::Value = c
+        .get(RELEASE_LATEST_API)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let tag = v.get("tag_name")?.as_str()?.trim().to_string();
+    let url = v
+        .get("html_url")
+        .and_then(|x| x.as_str())
+        .filter(|s| s.starts_with("https://github.com/"))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| RELEASE_PAGE.to_string());
+    if tag.is_empty() { None } else { Some((tag, url)) }
+}
+
+/// 比较语义化版本号：`latest` 比 `current` 新时返回 true。
+/// 容错：去掉前缀 v；缺失段按 0；只有数字段参与比较；无法解析返回 false（不谎报有更新）。
+fn release_is_newer(current: &str, latest: &str) -> bool {
+    fn parts(s: &str) -> Vec<u64> {
+        s.trim()
+            .trim_start_matches(['v', 'V'])
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|x| !x.is_empty())
+            .filter_map(|x| x.parse::<u64>().ok())
+            .collect()
+    }
+    let (a, b) = (parts(current), parts(latest));
+    if b.is_empty() || a.is_empty() {
+        return false;
+    }
+    let n = a.len().max(b.len());
+    for i in 0..n {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        if y != x {
+            return y > x;
+        }
+    }
+    false
 }
 
 /// 生成一份可粘贴的完整环境报告（用于用户反馈问题）。
@@ -4311,6 +4635,38 @@ pub async fn jar_site_status(
 #[cfg(test)]
 mod parse_api_tests {
     use super::*;
+
+    /// 播放 flag 选择：网盘 JAR 源必须把**线路名**当 flag、剧集标识当 id。
+    ///
+    /// 实测故障：木偶/闪电的 `playerContent(flag, id)` 用 flag 里的「夸克/UC/百度」
+    /// 判断线路；宿主曾把剧集标识同时当 flag 和 id 传 → 源返回空串 → 0 条地址。
+    #[test]
+    fn jar源有线路名时用线路名当flag() {
+        let ep = "[L 两！井！10！五！日]S01E01.mp4[4.42GB]__109041165058344";
+        assert_eq!(
+            jar_play_flag(Some("夸克无限#1"), ep, true),
+            "夸克无限#1",
+            "JAR 源必须收到线路名"
+        );
+        // 前后空白清理掉
+        assert_eq!(jar_play_flag(Some(" 百度无限#1 "), ep, true), "百度无限#1");
+    }
+
+    #[test]
+    fn 无线路名时退回剧集标识() {
+        let ep = "第01集$abc";
+        assert_eq!(jar_play_flag(None, ep, true), ep);
+        assert_eq!(jar_play_flag(Some("   "), ep, true), ep);
+    }
+
+    #[test]
+    fn 非jar源保持旧行为把剧集标识当flag() {
+        // py/js/采集站：flag 就是剧集地址；即使带了 line 也不改
+        assert_eq!(
+            jar_play_flag(Some("夸克无限#1"), "https://x/a.m3u8", false),
+            "https://x/a.m3u8"
+        );
+    }
 
     /// 流地址判定：必须只看 path，不能被域名/查询串骗到
     #[test]

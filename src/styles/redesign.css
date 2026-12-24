@@ -1,0 +1,652 @@
+/* redesign.css — 2026-12-23 全局视觉升级（覆盖层）
+ *
+ * 为什么单独一层而不是逐个改页面 CSS：
+ *   全站 30+ 个 CSS 文件、配色全走 tokens.css 变量。把设计语言集中在这一层，
+ *   既能统一「圆角 / 光影 / 渐变 / 层次」的语汇，又不动各页面已经调好的
+ *   功能布局（网格列数、断点、播放器尺寸等）。
+ *
+ * 设计关键词：深空影院 · 玻璃浮层 · 蓝青渐变强调 · 柔和光晕 · 卡片微抬升
+ */
+
+/* ───────── 0. 设计常量 ───────── */
+:root {
+  --rd-radius: 14px;
+  --rd-radius-sm: 10px;
+  --rd-accent-grad: linear-gradient(
+    135deg,
+    var(--accent) 0%,
+    color-mix(in srgb, var(--accent) 55%, var(--accent-2, #3fd0ff)) 100%
+  );
+  --rd-hairline: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 42%, transparent) 50%,
+    transparent 100%
+  );
+  --rd-glow: 0 18px 46px -26px rgba(91, 140, 255, 0.55);
+  --rd-lift: 0 22px 48px -26px rgba(0, 0, 0, 0.95);
+}
+
+/* ───────── 1. 全局底色：两侧淡光晕，取代纯黑一片 ───────── */
+body {
+  background:
+    radial-gradient(1100px 520px at 12% -8%, rgba(91, 140, 255, 0.10), transparent 62%),
+    radial-gradient(900px 520px at 96% 4%, rgba(63, 208, 255, 0.07), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+.app,
+.app-shell {
+  background: transparent;
+}
+
+.app__main {
+  background:
+    radial-gradient(1200px 560px at 82% -10%, rgba(63, 208, 255, 0.055), transparent 62%),
+    transparent;
+}
+
+/* 极简黑主题不叠加彩色光晕，保持纯黑 */
+:root[data-theme='mono'] body,
+:root[data-theme='mono'] .app__main {
+  background: var(--bg);
+}
+
+/* 极简黑的强调色是纯白：所有渐变胶囊退化为白底黑字，保证可读 */
+:root[data-theme='mono'] {
+  --accent-2: #e6e6e6;
+}
+:root[data-theme='mono'] .vod__tab--active,
+:root[data-theme='mono'] .vod__tab--active:hover,
+:root[data-theme='mono'] .subs__filter--on,
+:root[data-theme='mono'] .srch__go,
+:root[data-theme='mono'] .btn--primary {
+  background: var(--text) !important;
+  color: #000 !important;
+}
+
+/* ───────── 2. 标题栏：更薄的高光、去掉硬编码蓝 ───────── */
+.titlebar {
+  background: linear-gradient(180deg, rgba(16, 20, 31, 0.96) 0%, rgba(10, 13, 21, 0.96) 100%) !important;
+  border-bottom: 1px solid var(--line-soft) !important;
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+
+.titlebar::before {
+  background: var(--rd-hairline) !important;
+  opacity: 0.9;
+}
+
+.titlebar__btn {
+  border-radius: 8px;
+}
+
+/* ───────── 3. 通用控件：按钮 / 输入框 ───────── */
+.btn {
+  border-radius: var(--rd-radius-sm);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition:
+    background var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    filter var(--dur) var(--ease),
+    opacity var(--dur) var(--ease);
+}
+
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn--primary {
+  background: var(--rd-accent-grad) !important;
+  color: #fff !important;
+  box-shadow: 0 12px 26px -16px rgba(91, 140, 255, 0.85);
+}
+
+.btn--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn--ghost {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+}
+
+.btn--ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--accent-line);
+}
+
+.input {
+  border-radius: var(--rd-radius-sm);
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+}
+
+.input:focus {
+  border-color: var(--accent-line);
+}
+
+/* 滚动条更细、更淡 */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-3) 55%, transparent);
+  border-radius: var(--r-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-2) 70%, transparent);
+  background-clip: content-box;
+}
+
+/* ───────── 4. 顶栏：更通透的毛玻璃 + 圆角搜索框 ───────── */
+.topbar {
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    backdrop-filter var(--dur) var(--ease);
+}
+
+.topbar--solid {
+  background: color-mix(in srgb, var(--glass) 88%, transparent) !important;
+  border-bottom-color: var(--line-soft) !important;
+  backdrop-filter: blur(22px) saturate(1.3) !important;
+  box-shadow: 0 14px 34px -30px rgba(0, 0, 0, 0.9);
+}
+
+.topbar__title {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.topbar__search {
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.topbar__search:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.topbar__back {
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--line-soft);
+}
+.topbar__back:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--accent-line);
+}
+
+.topbar__panel {
+  border-radius: var(--rd-radius);
+  background: color-mix(in srgb, var(--panel) 96%, transparent) !important;
+  border-color: var(--line);
+  box-shadow: var(--rd-lift);
+}
+
+/* ───────── 5. 海报卡片：更柔的阴影、悬停微抬升 + 底部渐变遮罩 ───────── */
+.card {
+  transition: transform 260ms var(--ease);
+}
+
+.card__poster {
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--card) 0%, var(--panel) 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 14px 30px -22px rgba(0, 0, 0, 0.95);
+  outline: 1px solid rgba(255, 255, 255, 0.045);
+  outline-offset: -1px;
+  transition:
+    box-shadow 240ms var(--ease),
+    outline-color 240ms var(--ease),
+    transform 260ms var(--ease);
+}
+
+.card__poster::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 46%;
+  z-index: 1;
+  background: linear-gradient(180deg, transparent 0%, rgba(5, 7, 12, 0.72) 100%);
+  pointer-events: none;
+  opacity: 0.85;
+  transition: opacity 220ms var(--ease);
+}
+
+/* 角标（评分/备注）必须压在渐变遮罩之上，否则会被压暗 */
+.card__score,
+.card__badge {
+  z-index: 2;
+}
+
+.card:hover {
+  transform: translateY(-4px);
+}
+
+.card:hover .card__poster {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.06) inset,
+    0 26px 44px -24px rgba(0, 0, 0, 0.98),
+    var(--rd-glow);
+  outline-color: var(--accent-line);
+}
+
+.card:hover .card__poster::after {
+  opacity: 1;
+}
+
+.card__name {
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  transition: color 200ms var(--ease);
+}
+
+/* 评分角标：更精致的胶囊 + 微光 */
+.card__score {
+  border-radius: 6px !important;
+  background: linear-gradient(160deg, #d9433a, var(--douban-red)) !important;
+  box-shadow:
+    0 4px 12px -4px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+  padding: 0.08rem 0.42rem !important;
+  backdrop-filter: blur(6px);
+}
+
+.card__badge {
+  border-radius: 6px !important;
+  background: rgba(8, 10, 16, 0.72) !important;
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* ───────── 6. 首页：更饱满的英雄区、更克制的大标题 ───────── */
+.hero3 {
+  border-radius: 20px !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  box-shadow:
+    0 30px 80px -40px rgba(0, 0, 0, 0.98),
+    0 0 0 1px rgba(91, 140, 255, 0.08);
+}
+
+.drow__title {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-size: 1.1rem !important;
+}
+
+.drow__rule {
+  height: 1px;
+  background: linear-gradient(90deg, var(--line) 0%, transparent 100%);
+}
+
+/* ───────── 7. 点播页：订阅/分类胶囊更精致 ───────── */
+.vod__tab,
+.vod__cat {
+  border: 1px solid transparent;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+.vod__tab:hover,
+.vod__cat:hover {
+  transform: translateY(-1px);
+}
+
+.vod__tab,
+.vod__tab:hover {
+  background: rgba(255, 255, 255, 0.045);
+}
+.vod__tab:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--line);
+}
+
+.vod__tab--active,
+.vod__tab--active:hover {
+  background: var(--rd-accent-grad) !important;
+  color: #fff !important;
+  box-shadow: 0 10px 22px -14px rgba(91, 140, 255, 0.85);
+}
+
+.vod__cat,
+.vod__cat:hover {
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+  border-color: var(--line-soft);
+}
+.vod__cat:hover {
+  border-color: var(--line);
+  background: var(--card);
+}
+
+.vod__cat--active,
+.vod__cat--active:hover {
+  background: var(--text) !important;
+  color: var(--bg) !important;
+  border-color: transparent !important;
+  box-shadow: 0 10px 20px -14px rgba(0, 0, 0, 0.9);
+}
+
+.vod__sub-name {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+/* 分页条 */
+.vod__pager button,
+.vod__page-btn {
+  border-radius: 10px;
+}
+
+/* ───────── 8. 详情页：海报阴影、信息层级、选集按钮更精致 ───────── */
+.detail__poster img,
+.detail__poster .poster {
+  border-radius: 14px;
+}
+
+.detail__title {
+  font-weight: 700;
+  letter-spacing: -0.012em;
+  line-height: 1.22;
+}
+
+.detail__metachip {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  border: 1px solid var(--line-soft);
+}
+
+.detail__ep {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card) 88%, transparent);
+  border: 1px solid var(--line-soft);
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.detail__ep:hover {
+  background: var(--card-raise);
+  border-color: var(--accent-line);
+  color: var(--text);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -16px rgba(91, 140, 255, 0.7);
+}
+
+.detail__line-chip {
+  border-radius: var(--r-pill);
+}
+
+.detail__resume {
+  border-radius: 14px;
+  background:
+    linear-gradient(135deg, var(--accent-soft) 0%, transparent 62%),
+    var(--panel);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  box-shadow: var(--rd-glow);
+}
+
+.detail__modal-panel {
+  border-radius: 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--rd-lift);
+}
+
+/* ───────── 9. 设置页：侧栏胶囊 + 卡片 ───────── */
+.settings__tab {
+  border-radius: 11px;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+.settings__tab:hover {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.settings__tab--active {
+  background: var(--rd-accent-grad) !important;
+  color: #fff !important;
+  box-shadow:
+    0 10px 22px -14px rgba(91, 140, 255, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
+  font-weight: 600;
+}
+
+:root[data-theme='mono'] .settings__tab--active {
+  background: var(--text) !important;
+  color: #000 !important;
+}
+
+.settings__card {
+  border-radius: var(--rd-radius) !important;
+  border-color: var(--line) !important;
+  background: linear-gradient(180deg, var(--card) 0%, var(--panel) 100%) !important;
+  box-shadow: var(--rd-lift);
+}
+
+/* 注意：这里**不能**写 overflow:hidden。
+ * 设置页滚动的是外层 .settings__body；.settings__panel 作为横向 flex 子项被
+ * 拉伸成视口高度，.settings__rows 在纵向 flex 里会被压缩到面板高度。
+ * 一旦对行容器裁剪，超出部分的站点行就被 hidden 吃掉，滚轮滚到底也看不到
+ * ——用户反馈「站点体检的站点无法下拉」就是这条造成的（2026-12-23 修复）。 */
+.settings__body {
+  align-items: flex-start;
+}
+
+.settings__rows {
+  border-radius: var(--rd-radius);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  flex: none;
+}
+
+/* 每行保留圆角但不做逐行裁剪 */
+.settings__row {
+  border-radius: 10px;
+}
+
+.settings__panel-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.about__hero {
+  border-radius: 18px !important;
+  border: 1px solid var(--line) !important;
+  background:
+    radial-gradient(110% 130% at 0% 0%, var(--accent-soft) 0%, transparent 58%),
+    var(--panel) !important;
+  box-shadow: var(--rd-lift);
+}
+
+.about__mirror,
+.about__tile {
+  border-radius: var(--rd-radius) !important;
+  transition:
+    border-color var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    background var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.about__mirror:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-line) !important;
+  box-shadow: var(--rd-glow);
+}
+
+/* ───────── 10. 订阅 / 搜索 / 直播：选中态统一为渐变胶囊 ───────── */
+.subs__item {
+  border-radius: 14px;
+  transition:
+    border-color var(--dur) var(--ease),
+    background var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.subs__item:hover {
+  transform: translateY(-1px);
+}
+
+.subs__item--active {
+  background: linear-gradient(100deg, var(--accent-soft) 0%, var(--card) 62%) !important;
+  box-shadow: 0 14px 30px -22px rgba(91, 140, 255, 0.6);
+}
+
+.subs__item--active::before,
+.subs__item--active .subs__using {
+  font-weight: 600;
+}
+
+.subs__input,
+.subs__filter,
+.subs__mini {
+  border-radius: 10px;
+}
+
+.subs__filter--on {
+  background: var(--rd-accent-grad) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+
+.srch__box {
+  border-radius: 14px !important;
+  background: var(--panel) !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.srch__box:focus-within {
+  border-color: var(--accent-line) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.srch__go {
+  border-radius: 10px;
+  background: var(--rd-accent-grad) !important;
+  color: #fff !important;
+}
+
+.srch__site {
+  border-radius: 10px;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.srch__site.is-on {
+  background: var(--rd-accent-grad) !important;
+  color: #fff !important;
+  box-shadow: 0 8px 18px -12px rgba(91, 140, 255, 0.8) !important;
+}
+
+:root[data-theme='mono'] .srch__site.is-on {
+  background: var(--text) !important;
+  color: #000 !important;
+}
+
+.srch__poster {
+  border-radius: 12px;
+  box-shadow: 0 14px 30px -22px rgba(0, 0, 0, 0.95);
+}
+
+.live__group {
+  border-radius: 10px;
+}
+
+.live__group--active {
+  background: var(--accent-soft) !important;
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--text);
+}
+
+.live__ch {
+  border-radius: 12px !important;
+  border: 1px solid var(--line-soft) !important;
+  background: linear-gradient(180deg, var(--card) 0%, var(--panel) 100%) !important;
+  transition:
+    border-color var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.live__ch:hover {
+  border-color: var(--accent-line) !important;
+  transform: translateY(-2px);
+  box-shadow: var(--rd-glow);
+}
+
+.live__filter {
+  border-radius: 10px;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+/* ───────── 11. 模态框 / 弹层统一圆角与阴影 ───────── */
+.modal__panel,
+.modal__dialog {
+  border-radius: 18px !important;
+  border: 1px solid var(--line) !important;
+  background: var(--panel) !important;
+  box-shadow: var(--rd-lift);
+}
+
+.source-picker__panel,
+.ep-panel__panel {
+  border-radius: 16px;
+}
+
+/* ───────── 12. 空态 / 加载态 ───────── */
+.state-block {
+  border-radius: var(--rd-radius);
+  background:
+    radial-gradient(120% 120% at 50% 0%, var(--accent-soft) 0%, transparent 60%),
+    rgba(255, 255, 255, 0.012);
+  border: 1px dashed var(--line);
+}
+
+.toast {
+  border-radius: 12px !important;
+  background: color-mix(in srgb, var(--panel) 96%, transparent) !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: 0 22px 44px -20px rgba(0, 0, 0, 0.95);
+  backdrop-filter: blur(14px);
+}
+
+/* ───────── 13. 字体细节：标题略加字重、字距更紧 ───────── */
+.detail__title,
+.about__name,
+.pan-hero__title,
+.settings__panel-title {
+  font-family: var(--font-display);
+}

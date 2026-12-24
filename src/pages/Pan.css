@@ -1,0 +1,466 @@
+/* Pan.css — 网盘页（侧边栏独立入口）的全部样式。
+ *
+ * 布局目标：
+ *  - 铺满内容区：页头通栏，下面是自适应列数的账号卡片（2~4 列，随窗口宽度变化）；
+ *  - 深色影院风：与全站同一套设计令牌（--card / --line / --accent …）；
+ *  - 每个网盘有自己的品牌色点缀（百度蓝、夸克紫、UC 橙、UC TV 青），但只用于左侧徽标与细线，
+ *    不破坏全站「唯一强调色」的约束；
+ *  - 键盘/遥控器可见的焦点态（Focusable 的 .is-focused 由焦点引擎挂上）。
+ */
+.panpage {
+  width: 100%;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding-bottom: var(--sp-6);
+}
+
+/* ───────── 页头概览 ───────── */
+.pan-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-5);
+  padding: var(--sp-5) var(--sp-5) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background:
+    radial-gradient(120% 140% at 0% 0%, var(--accent-soft) 0%, transparent 55%),
+    var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
+.pan-hero__main {
+  min-width: 0;
+}
+
+.pan-hero__title {
+  margin: 0 0 var(--sp-2);
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.pan-hero__desc {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 0.86rem;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+
+.pan-hero__stat {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding-left: var(--sp-5);
+}
+
+.pan-hero__stat-num {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.pan-hero__stat-num small {
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.pan-hero__stat-label {
+  font-size: 0.76rem;
+  color: var(--text-3);
+  letter-spacing: 0.08em;
+}
+
+/* ───────── 卡片网格：铺满，自适应列数 ───────── */
+.pan-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--sp-4);
+}
+
+.pan-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  padding: var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition:
+    border-color var(--dur) var(--ease),
+    background var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+/* 左侧品牌色细条（登录后点亮，未登录为灰） */
+.pan-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--line);
+  transition: background var(--dur) var(--ease);
+}
+
+.pan-card--baidu::before {
+  background: #2f7cf6;
+}
+.pan-card--quark::before {
+  background: #7a5cff;
+}
+.pan-card--uc::before {
+  background: #ff8a1f;
+}
+.pan-card--uctv::before {
+  background: #18c2c0;
+}
+
+.pan-card.is-off::before {
+  opacity: 0.35;
+}
+
+.pan-card.is-on {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  background:
+    linear-gradient(180deg, var(--accent-soft) 0%, transparent 42%),
+    var(--card);
+}
+
+.pan-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+}
+
+.pan-card.is-busy {
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+/* 卡片顶部：徽标 + 名称 + 状态 */
+.pan-card__top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.pan-card__badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 14px;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fff;
+  background: linear-gradient(160deg, var(--card-raise), var(--panel));
+  border: 1px solid var(--line);
+}
+
+.pan-card--baidu .pan-card__badge {
+  background: linear-gradient(160deg, #3b82f6, #1d4ed8);
+  border-color: transparent;
+}
+.pan-card--quark .pan-card__badge {
+  background: linear-gradient(160deg, #8b6bff, #5b3fd6);
+  border-color: transparent;
+}
+.pan-card--uc .pan-card__badge {
+  background: linear-gradient(160deg, #ff9a3d, #e2660a);
+  border-color: transparent;
+}
+.pan-card--uctv .pan-card__badge {
+  background: linear-gradient(160deg, #2bd4d1, #0e8f92);
+  border-color: transparent;
+}
+
+.pan-card.is-off .pan-card__badge {
+  filter: saturate(0.45) brightness(0.8);
+}
+
+.pan-card__titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pan-card__name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.pan-card__name-text {
+  font-size: 1.06rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pan-card__role {
+  font-size: 0.76rem;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 状态胶囊：小圆点 + 文案 */
+.pan-card__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0.14rem 0.55rem;
+  border-radius: var(--r-pill);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pan-card__state i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pan-card__state.is-on {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+}
+
+.pan-card__state.is-off {
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text-2) 14%, transparent);
+}
+
+/* 卡片正文：凭据信息 / 未登录提示 */
+.pan-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 3.2rem;
+  flex: 1;
+}
+
+.pan-card__facts {
+  display: flex;
+  gap: var(--sp-4);
+}
+
+.pan-card__fact {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pan-card__fact-k {
+  font-size: 0.72rem;
+  color: var(--text-3);
+}
+
+.pan-card__fact-v {
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.pan-card__hint {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.65;
+  color: var(--text-2);
+}
+
+.pan-card__tip {
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  line-height: 1.6;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 26%, var(--line));
+}
+
+/* 卡片底部按钮排 */
+.pan-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: auto;
+}
+
+/* ───────── 按钮 ───────── */
+.pan-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0.52rem 1.05rem;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.pan-btn:hover {
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.pan-btn--primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: 0 8px 20px -12px var(--accent);
+}
+
+.pan-btn--primary:hover {
+  filter: brightness(1.06);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+.pan-btn--soft {
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  color: var(--accent);
+}
+
+.pan-btn--ghost {
+  background: transparent;
+  color: var(--text-2);
+}
+
+.pan-btn--ghost:hover {
+  color: var(--text);
+}
+
+/* 焦点环（鼠标悬停与键盘导航共用 .is-focused，由焦点引擎挂上） */
+.pan-btn.is-focused,
+.pan-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--shadow-focus);
+}
+
+/* ───────── 底部维护条 ───────── */
+.pan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-card);
+  background: var(--bg-soft);
+}
+
+.pan-foot__text {
+  flex: 1 1 320px;
+  min-width: 0;
+  font-size: 0.8rem;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+
+.pan-foot__text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ───────── 骨架/加载态 ───────── */
+.pan-card--skel {
+  gap: var(--sp-3);
+  pointer-events: none;
+}
+
+.pan-card__badge--skel,
+.pan-card__skel-line {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    var(--card-raise) 25%,
+    color-mix(in srgb, var(--card-raise) 60%, var(--line)) 37%,
+    var(--card-raise) 63%
+  );
+  background-size: 400% 100%;
+  animation: pan-shimmer 1.4s ease infinite;
+}
+
+.pan-card__badge--skel {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 14px;
+}
+
+.pan-card__skel-line {
+  height: 0.8rem;
+  width: 70%;
+}
+
+.pan-card__skel-line--short {
+  width: 45%;
+}
+
+@keyframes pan-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+/* 窄窗口：统计块放到右上，列数自动变 1~2 */
+@media (max-width: 900px) {
+  .pan-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .pan-hero__stat {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding-left: 0;
+  }
+}

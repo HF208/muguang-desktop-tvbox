@@ -216,6 +216,133 @@ impl RuntimePool {
         out
     }
 
+    /// 切换订阅时用：**杀掉旧订阅的全部源进程**，只保留 `keep_keys` 里的站点
+    /// 以及内置源（`__builtin_*`）的运行时；新订阅用到的源随后按需重建。
+    ///
+    /// ## 为什么必须做
+    ///
+    /// 反复切换订阅后，旧订阅的 py/js/drpy 独占进程与共享 JVM 宿主依然留在
+    /// 池/宿主表里：
+    /// - 槽位被旧的 py/js 进程占着 → 新订阅的源「拿不到进程槽位」；
+    /// - 旧订阅的共享 JVM 继续挂着（300MB~1.8GB）并在全局 JVM 许可里占名额
+    ///   → 新订阅的 jar 源报「JVM 已达并发上限」，或请求落到旧宿主上
+    ///   （9978 代理端口/session 对不上）→ 竞态、超时、详情能开播放没反应。
+    ///
+    /// 现在切订阅时一次性清干净：
+    /// 1. 对池里所有**不属于 keep_keys 且不是内置源**的条目：
+    ///    - 其运行实例从条目上摘下来，独占进程（py/js/drpy）直接 shutdown；
+    ///    - 归还该条目的槽位计数（release_gate）；
+    ///    - 条目本身保留（spec 还在，健康度复位为 Unknown），下次 acquire 重建。
+    /// 2. 共享 JVM 宿主表只保留「keep_keys 里的 JAR 源用到的 jar 文件」——
+    ///    其余宿主整只 kill 掉（`kill_jar_hosts_except`）。
+    /// 3. 池里不在 keep_keys 里的源从 entries 中移除（它们属于旧订阅；
+    ///    新订阅的站点在拿到快照时若需要会被重新 register）。
+    ///
+    /// 返回 (被关闭的独占进程数, 被移除的旧站点条目数)。
+    pub async fn kill_runtimes_except(&self, keep_keys: &[String]) -> (usize, usize) {
+        // 先收集：要保留的 JAR 文件集合 + 要清理的条目
+        let entries_snapshot: Vec<(String, Arc<Mutex<Entry>>)> = {
+            let map = self.entries.read().await;
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        let is_keep = |key: &str| -> bool {
+            key.starts_with("__builtin_") || keep_keys.iter().any(|k| k == key)
+        };
+
+        // 1) 要保留的 JAR 宿主 key：keep 里 JAR 源用到的 jar 路径。
+        //    注意必须同时看「池里条目 spec.jar」与「文件系统推导的 jar」，
+        //    因为 register 时 spec.jar 可能是 URL，而宿主 key 是本地 jar 路径。
+        let mut keep_jars: Vec<String> = Vec::new();
+        let mut removable: Vec<String> = Vec::new();
+        for (key, entry) in &entries_snapshot {
+            let guard = entry.lock().await;
+            if is_keep(key) {
+                if guard.spec.kind == crate::model::RuntimeKind::Jar && !guard.spec.jar.is_empty() {
+                    // spec.jar 可能是 URL 或本地路径：宿主 key 是本地路径。
+                    // 原样加入；另外下载后的本地路径也由 ProcessRuntime 里记录的 jar_host_key 兜底覆盖（见下）。
+                    keep_jars.push(guard.spec.jar.clone());
+                    // 若 spec.jar 是 URL，宿主实际 key 是本地缓存路径：
+                    // 用与 ProcessRuntime::start 相同的映射算一份加入。
+                    if guard.spec.jar.starts_with("http://") || guard.spec.jar.starts_with("https://") {
+                        if let Some(local) =
+                            crate::runtime::process::local_jar_path(&guard.spec.jar, self.paths())
+                        {
+                            keep_jars.push(local.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            } else {
+                removable.push(key.clone());
+            }
+        }
+        // 2) 还要把 keep 站点已经在池里的运行实例记录的实际宿主 key 加进来
+        //    （对 JAR 源，spec.jar 在 start() 里被替换成转换后的本地路径，
+        //     但池里条目的 spec 仍是注册时的原始值）。
+        for (key, entry) in &entries_snapshot {
+            if !is_keep(key) { continue; }
+            let guard = entry.lock().await;
+            if let Some(rt) = guard.runtime.as_ref() {
+                if let Some(jk) = rt.jar_host_key() {
+                    keep_jars.push(jk.to_string());
+                }
+            }
+        }
+        // 3) 清理旧条目：摘掉运行实例（独占进程直接杀），归还槽位，并从池中移除
+        let mut killed_procs = 0usize;
+        let mut removed_sites = 0usize;
+        for key in &removable {
+            let entry = entries_snapshot.iter().find(|(k, _)| k == key).map(|(_, e)| e.clone());
+            let Some(entry) = entry else { continue };
+            // 不用 try_lock：切订阅路径上可以等正在启动的旧条目释放；
+            // 但用超时避免被某个卡死的启动拖住整个切换。
+            let guard = match tokio::time::timeout(
+                std::time::Duration::from_millis(1500),
+                entry.lock(),
+            )
+            .await
+            {
+                Ok(g) => g,
+                Err(_) => {
+                    // 旧条目正在启动中（持锁）；从池中移除它也算「断了它的根」，
+                    // 它启动完成后若还想挂回条目也已经被池移除（Arc 仍被本地持有着，
+                    // 其独占进程会在请求超时/结束时由 kill_on_drop 回收；共享 JAR 则
+                    // 在下面整只宿主被杀时一起结束）。
+                    continue;
+                }
+            };
+            let jar_key = guard.runtime.as_ref().and_then(|r| r.jar_host_key().map(str::to_string));
+            let is_jar_runtime = jar_key.is_some();
+            if let Some(rt) = guard.runtime.as_ref() {
+                if !is_jar_runtime {
+                    // 独占进程（py/js/drpy）：直接杀，立刻归还槽位
+                    rt.shutdown().await;
+                    killed_procs += 1;
+                }
+            }
+            let mut guard = guard;
+            guard.runtime = None;
+            drop(guard);
+            self.release_gate(key).await;
+        }
+        // 从 entries 移除旧站点条目（先移除再杀宿主，避免新请求再从池里拿到旧条目）
+        {
+            let mut map = self.entries.write().await;
+            for key in &removable {
+                map.remove(key);
+            }
+            removed_sites = removable.len();
+        }
+        // 4) 杀掉不在 keep_jars 里的所有共享 JVM 宿主（旧订阅的 JVM 全部结束）
+        let killed_hosts = crate::runtime::process::kill_jar_hosts_except(&keep_jars).await;
+        crate::runtime::process::log_switch_cleanup(killed_procs, killed_hosts, removed_sites);
+        (killed_procs, killed_hosts)
+    }
+
+    /// 当前池里条目 key 列表（诊断用）。
+    pub async fn describe_keys(&self) -> Vec<String> {
+        self.entries.read().await.keys().cloned().collect()
+    }
+
     /// 关掉池里所有已启动的运行时进程。
     ///
     /// ## 为什么必须显式调用
@@ -415,21 +542,54 @@ impl RuntimePool {
                 }
             })
         };
-        self.stats.spawns.fetch_add(1, Ordering::Relaxed);
-
+        // ## py/js 空壳重试（2026-12-23，提高 py/js 加载成功率）
+        //
+        // py/js 源脚本是**远程下载**的（.py 规则、drpy 引擎/规则、相对依赖）。
+        // 一次网络抖动/超时/403 会让 __init 返回 capabilities=[] —— 之前的
+        // 实现直接把这个空壳当成功实例缓存下来，之后所有 home/search/detail/
+        // play 都报 UNSUPPORTED，用户看到「该源不支持」「显示不稳定」。
+        // 现在：若启动结果是「活着但零能力」，丢弃它并在本次 acquire 内
+        // 立刻重试（最多 3 次，间隔 500ms/1000ms）。宿主端自身也加了下载
+        // 重试/缓存兜底，两层保险。
         let spec = e.spec.clone();
-        let started = crate::runtime::sidecar::now_ms();
-        let result = ProcessRuntime::start(
-            spec,
-            &self.paths,
-            &self.proxy,
-            self.default_timeout_ms,
-        )
-        .await;
+        let started_outer = crate::runtime::sidecar::now_ms();
+        let mut attempts = 0u32;
+        let mut last_hollow = false;
+        let mut result: Result<ProcessRuntime> = Err(Error::ProcessGone("未启动".into()));
+        loop {
+            attempts += 1;
+            self.stats.spawns.fetch_add(1, Ordering::Relaxed);
+            let started = crate::runtime::sidecar::now_ms();
+            result = ProcessRuntime::start(
+                spec.clone(),
+                &self.paths,
+                &self.proxy,
+                self.default_timeout_ms,
+            )
+            .await;
+            let hollow = match &result {
+                Ok(rt) => rt.is_alive() && rt.capabilities().is_empty(),
+                Err(_) => false,
+            };
+            if !hollow {
+                break;
+            }
+            last_hollow = true;
+            eprintln!(
+                "[pool] 源 {key} 启动完成但 capabilities 为空（第 {attempts} 次），稍后重试"
+            );
+            if let Ok(ref rt) = result {
+                rt.shutdown().await;
+            }
+            if attempts >= 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500 * attempts as u64)).await;
+        }
 
         match result {
             Ok(rt) => {
-                let elapsed = (crate::runtime::sidecar::now_ms() - started) as u64;
+                let elapsed = (crate::runtime::sidecar::now_ms() - started_outer) as u64;
                 let arc: Arc<dyn SourceRuntime> = Arc::new(rt);
                 e.runtime = Some(arc.clone());
                 e.health = classify_health(elapsed, true);
@@ -442,6 +602,9 @@ impl RuntimePool {
                 // （复用共享 JAR 宿主时 permit 是 None —— 本来就没占槽位）
                 if let Some(p) = permit {
                     std::mem::forget(p);
+                }
+                if last_hollow {
+                    eprintln!("[pool] 源 {key} 空壳重试 {attempts} 次后仍无能力（保留实例供宿主内部重载）");
                 }
                 Ok(arc)
             }
@@ -606,4 +769,44 @@ pub fn detect_paths() -> SidecarPaths {
         .and_then(|p| p.parent().map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."));
     SidecarPaths::from_root(root)
+}
+
+
+#[cfg(test)]
+mod kill_scope_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn mk_spec(key: &str, api: &str) -> SourceSpec {
+        SourceSpec {
+            key: key.to_string(),
+            name: key.to_string(),
+            kind: crate::model::RuntimeKind::Cms,
+            api: api.to_string(),
+            ext: String::new(),
+            jar: String::new(),
+            searchable: true,
+            quick_search: false,
+            origin: "subA".to_string(),
+            order: 0,
+            player_type: None,
+            env: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn 切换订阅只清理不在保留清单里的旧站点() {
+        let pool = RuntimePool::new(SidecarPaths::from_root(PathBuf::from(".")), String::new());
+        pool.register(mk_spec("old_site", "x")).await;
+        pool.register(mk_spec("new_site", "y")).await;
+        pool.register(mk_spec("__builtin_douban__", "z")).await;
+        let keep = vec!["new_site".to_string()];
+        let (procs, hosts) = pool.kill_runtimes_except(&keep).await;
+        // 没有启动任何进程：独占进程与宿主都是 0
+        assert_eq!((procs, hosts), (0, 0));
+        let keys = pool.describe_keys().await;
+        assert!(keys.contains(&"new_site".to_string()), "新订阅站点保留: {keys:?}");
+        assert!(keys.contains(&"__builtin_douban__".to_string()), "内置源保留: {keys:?}");
+        assert!(!keys.contains(&"old_site".to_string()), "旧订阅站点应被移除: {keys:?}");
+    }
 }

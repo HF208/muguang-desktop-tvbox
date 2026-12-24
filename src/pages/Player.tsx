@@ -17,7 +17,6 @@ import { EpisodePanel } from '../components/EpisodePanel'
 import {
   IconBack,
   IconCamera,
-  IconDecode,
   IconFullscreen,
   IconMute,
   IconPause,
@@ -29,6 +28,7 @@ import {
   IconReplay,
   IconList,
   IconDanmaku,
+  IconDecode,
   IconSparkle,
   IconSkip,
   IconSwitch,
@@ -57,6 +57,7 @@ import {
   resolveByApi,
   resolvePlayUrl,
   officialStream,
+  proxyRoute,
   uiLog,
   openExternal,
   openInWebview,
@@ -68,9 +69,12 @@ import {
   setPlayerEngine,
 } from '../lib/playerEngine'
 import { setPlayerOwnsKeys } from '../lib/keyOwner'
+import { buildDanmakuAss } from '../lib/danmakuAss'
 import type { ParseSpec, PlayerState } from '../lib/types'
 import { errText } from '../lib/types'
 import './Player.css'
+// 2026-12-23 播放器控制层视觉重设计（仅覆盖外观，不动高度预算）
+import '../styles/player-redesign.css'
 
 interface PlayerProps {
   onExit: () => void
@@ -90,8 +94,10 @@ interface PlayerProps {
     pic?: string
     episodeName: string
     episodeUrl: string
+    /** 当前集所属线路名（TVBox 的 vod_play_from）；网盘 JAR 源取流时当 flag */
+    episodeSource?: string
     /** 当前线路的完整剧集（上下集/选集面板用） */
-    episodes?: Array<{ name: string; url: string }>
+    episodes?: Array<{ name: string; url: string; source?: string }>
     /** 当前集在 episodes 里的下标 */
     episodeIndex?: number
     /** 上次播放到的位置（毫秒）——历史续播用，起播时 seek 到这里 */
@@ -105,6 +111,10 @@ interface PlayerProps {
      * 二者都存在时优先用 `playUrl`（省一次解析）。
      */
     playUrl?: string
+    /** 直链请求头（网盘源代理需 Cookie/Referer/UA，否则代理 403） */
+    playHeaders?: Record<string, string>
+    /** 源声明的媒体类型 */
+    playContentType?: string
     /** 直播标记：不显示进度条、不记录进度 */
     isLive?: boolean
     /** 直播流的真实地址（已解析，可能经过组播中继） */
@@ -432,6 +442,18 @@ async function probeStream(url: string, headers?: Record<string, string>): Promi
   }
 }
 
+/**
+ * 串行队列：把 mpv 的「查状态 → player_open → 后续命令」整段排队执行。
+ * 连续换集/重复触发时，后一次等前一次完成后才开始；前一次若已被取消，
+ * 进入队列时由调用方自己的 `cancelled` 检查跳过，避免两个 open 打架。
+ */
+let mpvLaunchChain: Promise<void> = Promise.resolve()
+function runSerialized(fn: () => Promise<void>): Promise<void> {
+  const next = mpvLaunchChain.then(fn, fn)
+  mpvLaunchChain = next.catch(() => {})
+  return next
+}
+
 export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerProps) {
   const [state, setState] = useState<PlayerState | null>(null)
   /** 最新状态的 ref：进度上报走 ref，避免每次 state 变化都重建回调 */
@@ -499,6 +521,8 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    * 所以松手后继续显示目标值，等实际位置接近了再释放。
    */
   const [pendingSeek, setPendingSeek] = useState<number | null>(null)
+  /** pendingSeek 的起点记录：{ target, at }，用于固定起算的兜底超时（不要每帧重置） */
+  const pendingSeekMetaRef = useRef<{ target: number; at: number } | null>(null)
   /**
    * 设置页切换内核时热更新。
    *
@@ -675,7 +699,9 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    *
    * 所以这里做兜底：ctx 没给就自己拉一次详情，拿到当前线路的剧集。
    */
-  const [fetchedEps, setFetchedEps] = useState<Array<{ name: string; url: string }>>([])
+  const [fetchedEps, setFetchedEps] = useState<
+    Array<{ name: string; url: string; source?: string }>
+  >([])
   /** 兜底拉取剧集是否还在进行中（决定按钮是否显示为「加载中」） */
   const [epsLoading, setEpsLoading] = useState(false)
   const episodes = ctx?.episodes?.length ? ctx.episodes : fetchedEps
@@ -753,7 +779,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
           chosen = Array.from(map.values())[0] ?? []
         }
         if (chosen.length === 0) return
-        setFetchedEps(chosen.map((e) => ({ name: e.name, url: e.url })))
+        setFetchedEps(chosen.map((e) => ({ name: e.name, url: e.url, source: e.source })))
         // 只有 ctx 完全没给下标时才用它（避免覆盖用户实际点的集）
         if (typeof ctx.episodeIndex !== 'number') setEpIdx(idx)
       } catch {
@@ -888,7 +914,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    * 用**单一枚举**而不是四个独立布尔：这些面板互斥（同时开两个会重叠），
    * 分开管理迟早出现「换源和解析同时显示」的错乱。
    */
-  const [panel, setPanel] = useState<'' | 'skip' | 'switch' | 'parse' | 'danmaku'>('')
+  const [panel, setPanel] = useState<'' | 'skip' | 'switch' | 'parse' | 'danmaku' | 'engine'>('')
 
   /**
    * 悬停隐藏：鼠标离开浮层（功能面板 / 选集面板）600ms 后自动收起。
@@ -933,7 +959,10 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
       try {
         // 走统一的解析链路：源 play() → 解析接口 → 嗅探
         // （官源的地址是网页，只有解析接口能转成可播流）
-        const r = await resolveToStreamRef.current(ctxPlayUrl, { siteKey: ctx.siteKey })
+        const r = await resolveToStreamRef.current(ctxPlayUrl, {
+          siteKey: ctx.siteKey,
+          line: ctx.episodeSource,
+        })
         // 这两条日志是「链路到底走到哪」的分水岭：
         //   · 没有「返回」→ resolveToStream 内部卡住（多半是某个 await 挂住）
         //   · 有「返回」但 alive=false → effect 已被清理，结果被丢弃
@@ -998,7 +1027,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
   const resolveToStreamRef = useRef<
     (
       pageUrl: string,
-      opts?: { siteKey?: string; preferredParse?: number },
+      opts?: { siteKey?: string; preferredParse?: number; line?: string },
     ) => Promise<{
       url: string
       headers: Record<string, string>
@@ -1059,7 +1088,9 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    * 原来这些头只在 play() 的返回值里，解析接口给的没有地方存，
    * 于是「解析成功但播不出画面」。
    */
-  const [streamHeadersRaw, setStreamHeaders] = useState<Record<string, string>>({})
+  const [streamHeadersRaw, setStreamHeaders] = useState<Record<string, string>>(
+    () => ctx?.playHeaders ?? {},
+  )
   /**
    * 源声明的媒体类型。
    *
@@ -1067,7 +1098,9 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    * 只按后缀分流会把它当原生直链丢给 `<video>`，解码失败、黑屏。
    * 拿不到声明时为空串，播放内核会退回看后缀。
    */
-  const [streamContentType, setStreamContentType] = useState<string>('')
+  const [streamContentType, setStreamContentType] = useState<string>(
+    () => ctx?.playContentType ?? '',
+  )
   /**
    * 当前流只是会员片的试看片段。
    *
@@ -1174,6 +1207,30 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    * 不需要触发重渲染；消费后清零，避免每次 veState 更新都把人拖回去。
    */
   const pendingResumeRef = useRef(Math.max(0, ctx?.positionMs ?? 0))
+  /** 当前 playUrl 的 ref（续播重试定时器里读最新值） */
+  const playUrlRef = useRef(playUrl)
+  playUrlRef.current = playUrl
+  /** 正在执行的续播目标（毫秒；0=没有）。续播期间禁止把历史覆盖成更小进度 */
+  const resumeApplyRef = useRef(0)
+  /** mpv 续播：等待文件就绪后再 seek 的目标（毫秒；0=没有） */
+  const mpvResumeRef = useRef(0)
+  /** mpv 续播已尝试次数（驱动重试，最多 12 次 × 500ms） */
+  const mpvResumeTriedRef = useRef(0)
+  /**
+   * 用户手动定位的次数（拖动进度条 / 方向键 / 重播）。
+   *
+   * 续播 seek 的重试/监控发现它变了就立即停手：用户已经把画面拖到
+   * 自己想去的地方，旧的历史续播目标不能再和用户抢进度。
+   */
+  const userSeekSeqRef = useRef(0)
+  /** mpv 当前实际打开成功的地址（可能与 playUrl 不同：走了宿主代理） */
+  const mpvOpenedUrlRef = useRef('')
+  /** 上一次已处理的 mpv eof 值：只消费 false→true 的边沿，不消费残留的 true */
+  const lastMpvEofRef = useRef(false)
+  /** 本页是否已经因 eof 自动换过集（一次播放最多自动跳一集，防止连环跳） */
+  const eofJumpedRef = useRef(false)
+  /** 上次因 eof 自动换集的时刻（两次至少间隔 8 秒） */
+  const eofJumpedAtRef = useRef(0)
   /** 取走一次性续播位置（取后清零，保证只生效一次） */
   const takePendingResume = useCallback(() => {
     const v = pendingResumeRef.current
@@ -1268,35 +1325,64 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
       return
     }
     if (!playUrl) {
-      // 没有地址就别去启动 mpv：否则会打开一个空播放器，
-      // 用户看到的就是「切到 mpv 就黑屏/一直转」。
-      toast('没有可播放的地址，无法切换到 mpv', 'error')
+      // 没有地址就别去启动 mpv：否则会打开一个空播放器。
+      // 但「还在解析地址」不是错误 —— 静默等待，等 playUrl 到账后本 effect
+      // 会自动重跑并拉起 mpv（之前这里无条件弹 toast「无法切换到 mpv」，
+      // 每次从历史/详情进页面都会误报，用户以为是 mpv 启动失败）。
+      if (!resolving) toast('没有可播放的地址，无法切换到 mpv', 'error')
       return
     }
+    void uiLog(`[mpv] 启动播放：engine=${engine} url=${playUrl.slice(0, 70)}`)
 
     let cancelled = false
-    void (async () => {
+    // ## 串行化 mpv 启动
+    //
+    // 实测 14:49：同一页里「换集」会连续触发两次本 effect（旧地址一次、新地址一次），
+    // 两条异步链同时走到 player_open → 后端 ensure_started 里互相 shutdown →
+    // 「mpv 连接已断开」。用一个模块级 Promise 链把所有 mpv 启动排队，
+    // 且进链后若已被新一轮取代（cancelled）就直接放弃。
+    void runSerialized(async () => {
+      if (cancelled) return
       try {
         const cur = await fetchPlayerState()
         if (cancelled) return
         // 已经是这条地址（直播页会先自己 playerOpen 再进播放页）→ 不重启
         if (cur.open && cur.url === playUrl) {
+          mpvOpenedUrlRef.current = cur.url
           setState(cur)
           return
         }
-        // 从内置切过来时接着当前进度播，别从头开始（直播没有进度，传 0）
-        // 优先用「内置失败自动回退」记下的位置（此时 posRef 可能已被清空），
-        // 其次是当前实际位置，最后才是历史续播位置（从「继续观看」进来时 posRef 还是 0）。
-        const resume = liveFromCtx
-          ? 0
-          : resumeAfterSwitchRef.current > 0
-            ? resumeAfterSwitchRef.current
-            : posRef.current > 1500
-              ? posRef.current
-              : pendingResumeRef.current
-        resumeAfterSwitchRef.current = 0
-        // 历史续播位置只消费一次；真正 seek 在后面 dryRun 之后按需触发
-        if (!liveFromCtx && resume > 1500) pendingResumeRef.current = 0
+        // ## 这里只允许两种「恢复进度」的来源，**绝不能用 posRef.current**
+        //
+        // 旧代码：`… : posRef.current > 1500 ? posRef.current : pendingResumeRef.current`。
+        // posRef 永远保存「上一次上报的播放位置」。换下一集时它还是上一集
+        // 片尾的位置（实测 1260.44s）→ 新一集 open 后立刻被 seek 到 1260s，
+        // 然后续播重试每隔 500ms 再 seek 一次、连发 12 次（mpv 日志里 78s–84s
+        // 连续 12 条 seek 1260.44），新一集一开始就是残的、进度条时长也对不上。
+        //
+        // 现在：
+        //   · 内置失败自动回退 / 手动切到 mpv：用 resumeAfterSwitchRef；
+        //   · 初次进入页面（从历史「继续观看」）：用 pendingResumeRef，且只消费一次；
+        //   · 换集 / 换源 / 角色重开：两个 ref 都已在 gotoEpisode/applySwitch 里清零，
+        //     resume 自然为 0 —— 新一集从头播。
+        const switchingFromBuiltin = prev === 'builtin'
+        let resume = 0
+        if (!liveFromCtx) {
+          if (resumeAfterSwitchRef.current > 0) {
+            resume = resumeAfterSwitchRef.current
+            resumeAfterSwitchRef.current = 0
+          } else if (switchingFromBuiltin && posRef.current > 1500) {
+            // 内置→mpv 切内核：接住内置内核当前的进度
+            resume = posRef.current
+          } else {
+            resume = pendingResumeRef.current
+            pendingResumeRef.current = 0
+          }
+          // 目标不能超过新片的时长（mpv 还没报时长时留到下面按 duration 夹紧）
+          if (state?.durationMs && resume > state.durationMs - 1000) {
+            resume = Math.max(0, state.durationMs - 2000)
+          }
+        }
         /**
          * ## isLive 必须照实传
          *
@@ -1325,14 +1411,48 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
         // 别再让 mpv 走本地代理 —— 试过把 MPD 转成 HLS 后再喂给 mpv，
         // ffmpeg 的 hls demuxer 会把「相同 URI + BYTERANGE」当连续流，
         // 结果大量 offset 错位、`Invalid NAL unit size`，画面直接不出。
-        const mpvUrl = playUrl
+        // ## mpv 也走宿主流代理
+        //
+        // 以前 mpv 拿的是原始地址 + 头，直连源内部代理（`/proxy?do=pan`）。
+        // 但网盘 JVM 代理回的 206 不带 `Content-Range`/`Content-Length`：
+        //   · 百度原画 MP4（moov 在文件尾）→ ffmpeg 报 `moov atom not found`；
+        //   · 夸克 MKV 拖动 → 无文件总长，seek 到尾部取索引失败卡死。
+        // 宿主流代理（proxyRoute）会补上真实的区间头 + 总长度（按容器头推算），
+        // 所以 mpv 也要先把地址登记进去；已带源请求头时代理会自己补头。
+        let mpvUrl = playUrl
+        let mpvHeaders = streamHeaders
+        //
+        // 只对「源内部本机代理」（形如 `http://127.0.0.1:<端口>/proxy?do=pan…`）
+        // 套宿主代理。普通 CDN/HLS/MPD（如哔哩 MPD）仍然直连 + 原始请求头，
+        // 不受影响（DASH 清单走代理会被转成 HLS，mpv 反而放不了）。
+        if (
+          streamHeaders &&
+          Object.keys(streamHeaders).length > 0 &&
+          /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/proxy\?/i.test(playUrl)
+        ) {
+          try {
+            const local = await proxyRoute(playUrl, streamHeaders)
+            if (local) {
+              mpvUrl = local
+              mpvHeaders = {}
+              void uiLog(`[mpv] 经宿主代理：${local.slice(0, 60)}`)
+            }
+          } catch {
+            /* 代理不可用时保留原始地址 + 头 */
+          }
+        }
+        if (cancelled) return
         const st = await playerOpen({
           url: mpvUrl,
-          headers: streamHeaders,
+          headers: mpvHeaders,
           isLive: liveFromCtx,
           title,
         })
         if (cancelled) return
+        void uiLog(`[mpv] player_open 成功 open=${st.open} url=${String(st.url ?? '').slice(0, 60)}`)
+        mpvOpenedUrlRef.current = String(st.url ?? '')
+        endedRef.current = false
+        lastMpvEofRef.current = false
         setState(st)
         // 占位框刚挂载时 ResizeObserver 还没跑，先手动上报一次矩形，
         // 让 mpv 直接落在画面区里（否则会先盖住上下控制条再被纠正）。
@@ -1354,16 +1474,26 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
           void playerCommand({ action: 'quality', value: 1 }).catch(() => {})
         }
         if (!liveFromCtx && resume > 1500) {
-          void playerCommand({ action: 'seek', value: resume }).catch(() => {})
+          // 不能在这里立刻 seek：loadfile 是异步的，此时 mpv 还没拿到时长，
+          // seek 会被丢弃/报错（历史续播看起来完全没生效）。
+          // 交给下面的「mpv 续播应用」effect：等 state.durationMs > 0 再定位。
+          mpvResumeRef.current = resume
+          mpvResumeTriedRef.current = 0
+        } else {
+          // 新一集从头播：确保上一集遗留的续播目标不会误触发
+          mpvResumeRef.current = 0
+          mpvResumeTriedRef.current = 0
         }
       } catch (e) {
+        void uiLog(`[mpv] 启动失败：${errText(e)}`, 'error')
         if (!cancelled) toast(errText(e), 'error')
       }
-    })()
+    })
     return () => {
       cancelled = true
     }
-  }, [engine, playUrl, streamHeaders, ctx?.vodName, ctx?.liveTitle, liveFromCtx, toast])
+    // resolving 也进依赖：解析占位期间不报错，地址到账后重跑本 effect 拉起 mpv
+  }, [engine, playUrl, streamHeaders, ctx?.vodName, ctx?.liveTitle, liveFromCtx, resolving, toast])
 
   /**
    * 内置内核：拿到时长后恢复播放位置。
@@ -1386,8 +1516,133 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
     if (carried > 1500) resumeBuiltinRef.current = 0
     // 已经接近目标位置（mpv 那边可能本来就接着播）就不用再 seek
     if (Math.abs(veState.positionMs - want) < 3000) return
-    h.seek(want)
-  }, [engine, veState.durationMs, veState.positionMs, takePendingResume])
+    // ## 历史续播：不能只 seek 一次
+    //
+    // 实测（用户反馈「继续看变成重看」）：HLS 流刚拿到 duration 时 MediaSource
+    // 还没把目标时间段的 buffer 灌进来，`video.currentTime = want` 会被浏览器
+    // 夹回 0（或立刻被下一个分片加载重置）→ `timeupdate` 又报 positionMs:0 →
+    // 历史记录被覆盖成 0 → 下次继续看只能从头。
+    //
+    // 这里改为「seek 后盯 6 秒」：只要位置还没追上目标就把当时位置记下来重下一个
+    // `/s/<token>?start=` 再 seek 一次；任何时刻位置已接近目标即停止。
+    // 用 ref 记录本次续播目标，避免 veState 每 250ms 一次更新时重复触发。
+    // 目标夹到真实时长内，避免 currentTime 赋值被浏览器夹到末尾触发 ended。
+    const safeWant = Math.max(0, Math.min(want, veState.durationMs - 1500))
+    if (safeWant <= 1500) {
+      resumeApplyRef.current = 0
+      return
+    }
+    const seq = userSeekSeqRef.current
+    resumeApplyRef.current = want
+    // 先 seek 一次
+    h.seek(safeWant)
+    // 盯 6 秒：只要位置还没追上目标就再 seek（HLS 刚拿到 duration 时首次 seek 可能被
+    // 浏览器夹回 0；每次 timeupdate 报 0 又会把历史覆盖成 0 → 下次只能重看）。
+    let tries = 0
+    const timer = window.setInterval(() => {
+      tries += 1
+      const cur = posRef.current
+      // 用户已手动拖动/按键定位：停止续播重试，用户优先
+      if (userSeekSeqRef.current !== seq) {
+        window.clearInterval(timer)
+        resumeApplyRef.current = 0
+        return
+      }
+      if (Math.abs(cur - safeWant) < 2500 || tries > 20) {
+        window.clearInterval(timer)
+        resumeApplyRef.current = 0
+        return
+      }
+      // 已经在目标之后继续播放（seek 生效，误差在容忍外）→ 不要往回拽
+      if (cur > safeWant + 2500) {
+        window.clearInterval(timer)
+        resumeApplyRef.current = 0
+        return
+      }
+      const hh = veRef.current
+      if (hh) hh.seek(safeWant)
+    }, 300)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, veState.durationMs, takePendingResume])
+
+  /**
+   * mpv 内核：历史续播 / 切内核接续（**不是**换集续播）。
+   *
+   * 必须等 mpv 报出真实时长（`state.durationMs > 0`）且新文件已经 loaded
+   * （`state.fileLoaded !== false`）再 seek。之前是在 player_open 返回后立刻
+   * seek —— 那时 mpv 还没打开文件，命令被丢弃。
+   *
+   * ## 只发一次，绝不 12×500ms 盲发（2026-12-24 重写）
+   *
+   * 旧实现每 500ms 重发一次 `seek absolute`，最多 12 次：
+   *   · mpv 在云端大文件上的精确 seek 本身要 1–3 秒；前一次还没落地，
+   *     后一次同目标又来，mpv 只会把它当成 cascade 排队/重排（实测日志
+   *     78s–84s 连续 12 条 seek 1260.44，每次 hr-seek 都把解码重来一遍）；
+   *   · 换集时如果目标还是上一集的位置，新一集就被反复拖回去，
+   *     前端位置迟迟不变 →「切换下一集时长不动」。
+   *
+   * 现在：发一次 → 只做被动监控（每 500ms 看一次 pos）：
+   *   · 位置已接近目标 → 结束；
+   *   · 用户手动拖动/方向键（userSeekSeqRef 变化）→ 立即停手，用户优先；
+   *   · 超过 12 秒仍未到达 → 记录并放弃（不反复打断播放）；
+   *   · 位置明显越过目标继续向前走（说明 seek 已生效、只是误差 >2.5s）→ 结束。
+   */
+  useEffect(() => {
+    if (engine !== 'mpv') return
+    if (mpvResumeRef.current <= 1500) return
+    if (!state?.open) return
+    if ((state.durationMs ?? 0) <= 0) return
+    if (state.fileLoaded === false) return
+    // 目标夹到真实时长内：超出片长会让 mpv 直接 EOF → 误触发连播
+    const dur = state.durationMs
+    const rawWant = mpvResumeRef.current
+    const want = Math.max(0, Math.min(rawWant, dur - 2000))
+    if (want <= 1500) {
+      mpvResumeRef.current = 0
+      resumeApplyRef.current = 0
+      return
+    }
+    // 立即消费目标，避免 duration/pos 每次变化都重新触发 seek
+    mpvResumeRef.current = 0
+    const seq = userSeekSeqRef.current
+    // 续播期间禁止上报小进度把历史覆盖成 0（与内置一致）
+    resumeApplyRef.current = want
+    void uiLog(`[mpv] 续播 seek 目标=${want}ms（文件已 loaded，时长=${dur}ms）`)
+    // 发一次精确 seek；不走 cmd() —— cmd 会把返回的旧快照 setState 回前端
+    void playerCommand({ action: 'seek', value: want }).catch(() => {})
+    const started = Date.now()
+    let lastPos = -1
+    const timer = window.setInterval(() => {
+      const cur = posRef.current
+      if (userSeekSeqRef.current !== seq) {
+        window.clearInterval(timer)
+        resumeApplyRef.current = 0
+        void uiLog(`[mpv] 续播中止：用户已手动定位（pos=${cur}ms）`)
+        return
+      }
+      if (Math.abs(cur - want) < 2500) {
+        window.clearInterval(timer)
+        resumeApplyRef.current = 0
+        void uiLog(`[mpv] 续播到达 pos=${cur}ms target=${want}ms`)
+        return
+      }
+      // 已经越过目标在往前播 → seek 生效，误差容忍
+      if (cur > want + 2500 && cur - lastPos >= 0 && lastPos >= 0) {
+        window.clearInterval(timer)
+        resumeApplyRef.current = 0
+        void uiLog(`[mpv] 续播完成（略过目标）pos=${cur}ms target=${want}ms`)
+        return
+      }
+      lastPos = cur
+      if (Date.now() - started > 12_000) {
+        window.clearInterval(timer)
+        resumeApplyRef.current = 0
+        void uiLog(`[mpv] 续播超时放弃 pos=${cur}ms target=${want}ms`, 'warn')
+      }
+    }, 500)
+    return () => window.clearInterval(timer)
+  }, [engine, state?.open, state?.durationMs, state?.fileLoaded])
 
   const handleVeFallback = useCallback(
     (reason: string) => {
@@ -1565,6 +1820,8 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
       const now = Date.now()
       const curPos = posRef.current
       const curDur = durRef.current
+      // 续播进行中（还没真正跳到目标位置）不要把 0/初始位置写进历史
+      if (resumeApplyRef.current > 0 && Math.abs(curPos - resumeApplyRef.current) > 3000) return
       const jumped = Math.abs(curPos - lastPos.current) > 30_000
       if (!force && !jumped && now - lastReport.current < 10_000) return
       lastReport.current = now
@@ -1586,6 +1843,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
       // 所以：**历史里存源站标识**（它不随 CDN 过期，能长期复现同一集），
       // 起播时再由播放页调 `play()` 换成人能播的直链。
       const nowEp = curEp
+      void uiLog(`[历史] 记录进度 pos=${Math.round(curPos)}ms dur=${Math.round(curDur)}ms engine=${engineRef.current} open=${openRef.current}`)
       void historyRecord({
         siteKey: ctx.siteKey,
         vodId: ctx.vodId,
@@ -1594,6 +1852,8 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
         episodeName: nowEp?.name ?? ctx.episodeName,
         // 有当前集就存它的源站标识；否则用 ctx 那份（详情页已解析过的直链）
         episodeUrl: nowEp?.url ?? ctx.episodeUrl,
+        // 线路名一起记住：网盘 JAR 源续播时 play(flag, id) 的 flag 必须是它
+        source: nowEp?.source ?? ctx.episodeSource,
         positionMs: curPos,
         durationMs: curDur,
         updatedAtMs: now,
@@ -1629,13 +1889,22 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    * 漏掉这一步就会出现「已经回到点播页，画面还浮在上面挡住界面」——
    * 而且用户没有任何入口再关掉它（播放页已经卸载了）。
    */
+  // ## 卸载清理必须只跑一次（2026-12-24 修「进历史播放后 mpv 自己退出」）
+  //
+  // 原来这个 effect 依赖 reportProgress，而 reportProgress 依赖 [ctx, liveFromCtx, curEp]。
+  // 从历史/继续观看进播放页时，兜底 detail 会异步补全剧集列表 → curEp 变化 →
+  // reportProgress 换新身份 → 本 effect 的 cleanup 被**误当成卸载**执行 →
+  // 给 mpv 发 stop 并把进程杀掉（实测进页约 2 秒后 mpv 退出，画面回到 00:00）。
+  // 现在把 reportProgress 放进 ref，effect 依赖改为 []，只在真正卸载时清理。
+  const reportProgressRef = useRef(reportProgress)
+  reportProgressRef.current = reportProgress
   useEffect(() => {
     return () => {
-      reportProgress(true)
+      reportProgressRef.current(true)
       // fire-and-forget：卸载时不能 await，失败也无所谓（进程会随 app 退出）
       void playerCommand({ action: 'stop' }).catch(() => {})
     }
-  }, [reportProgress])
+  }, [])
   /**
    * 上报画面区矩形。
    * 用 ResizeObserver + window resize 双重驱动：ResizeObserver 覆盖布局变化，
@@ -1823,7 +2092,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
   const resolveToStream = useCallback(
     async (
       pageUrl: string,
-      opts?: { siteKey?: string; preferredParse?: number },
+      opts?: { siteKey?: string; preferredParse?: number; line?: string },
     ): Promise<{
       url: string
       headers: Record<string, string>
@@ -1856,7 +2125,9 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
         realSecs?: number
       } | null = null
       try {
-        const urls = await play(siteKey, pageUrl)
+        // `opts.line` 是当前集所属线路名（vod_play_from）：网盘 JAR 源要用它当
+        // playerContent 的 flag 才能认出夸克/UC/百度线路；历史续播的 ctx 也带它。
+        const urls = await play(siteKey, pageUrl, opts?.line)
         const u = urls.find((x) => x.url && /^https?:/i.test(x.url)) ?? urls[0]
         if (u) {
           flag = u.url
@@ -2634,6 +2905,55 @@ const FAST_FAILED_THRESHOLD = 3
   resolveToStreamRef.current = resolveToStream
 
   /**
+   * 换集 / 换源：把上一集遗留的全部播放状态清零（2026-12-24 修「切换下一集时长不动」）。
+   *
+   * 旧代码只清了 pendingResumeRef / resumeApplyRef，漏了：
+   *   · mpvResumeRef：上一集的续播目标会带给下一集（实测新一集被 seek 到 1260s）；
+   *   · resumeBuiltinRef / resumeAfterSwitchRef：切内核的接续位置误作用到新集；
+   *   · pendingSeek / dragging / 快速 seek 定时器：上一集拖动中的滑块值会盖住新集进度条；
+   *   · state / veState：旧集的 durationMs / positionMs 继续显示在控制条上。
+   * 这里一并归零，显示立刻回到新集的 00:00 / 00:00，等引擎回报新时长。
+   */
+  const resetPlaybackForNewMedia = useCallback(() => {
+    pendingResumeRef.current = 0
+    resumeApplyRef.current = 0
+    mpvResumeRef.current = 0
+    mpvResumeTriedRef.current = 0
+    resumeBuiltinRef.current = 0
+    resumeAfterSwitchRef.current = 0
+    userSeekSeqRef.current += 1
+    if (seekTimerRef.current !== null) {
+      window.clearTimeout(seekTimerRef.current)
+      seekTimerRef.current = null
+    }
+    seekPendingRef.current = null
+    draggingRef.current = null
+    setDragging(null)
+    setPendingSeek(null)
+    seekKeyHoldRef.current = false
+    seekKeyTargetRef.current = null
+    setState((prev) =>
+      prev ? { ...prev, positionMs: 0, durationMs: 0, videoWidth: 0, videoHeight: 0 } : prev,
+    )
+    setVeState((prev) => ({
+      ...prev,
+      positionMs: 0,
+      durationMs: 0,
+      paused: false,
+      width: 0,
+      height: 0,
+    }))
+  }, [])
+
+  /** 换集时清掉上一条流特有的解析产物，避免串到新集（试看标记/请求头/类型） */
+  const freshMediaProps = useCallback(() => {
+    setStreamHeaders({})
+    setStreamContentType('')
+    setStreamPreview(false)
+    setStreamRealSecs(undefined)
+  }, [])
+
+  /**
    * 切到第 idx 集。
    *
    * ## `episodes[].url` 是源站标识，必须先解析
@@ -2657,9 +2977,8 @@ const FAST_FAILED_THRESHOLD = 3
       // 这个标记还是 true，后面每一集播完都不会再自动下一集 ——
       // 表现为「只有第一次能连播，之后都不动了」。
       endedRef.current = false
-      // 换集就该从头播：丢弃尚未消费的历史续播位置，
-      // 否则「继续观看」进来后立刻点下一集，会被弹回上一集看到的位置。
-      pendingResumeRef.current = 0
+      // 换集从头播：续播/拖动/旧时长残留全部由 resetPlaybackForNewMedia() 清掉
+      resetPlaybackForNewMedia()
       setEpIdx(idx)
       setEpPanelOpen(false)
       // 已经是可播流（不是站内播放页）就不用再解析。
@@ -2671,11 +2990,14 @@ const FAST_FAILED_THRESHOLD = 3
       // 前者不匹配 `^https?://`，后者会被当成"某个 http 地址"去问解析接口 ——
       // 两条路都会失败，表现为「连播到下一个视频就播不了」。
       if (isLocalMediaUrl(ep.url)) {
+        // 换集是全新内容：清掉上一条流的 headers/预览标记等，避免串到新集
+        freshMediaProps()
         setPlayUrl(ep.url)
         toast(`已切到「${ep.name}」`, 'info')
         return
       }
       if (/^https?:\/\//i.test(ep.url) && !isSitePageUrl(ep.url)) {
+        freshMediaProps()
         setPlayUrl(ep.url)
         toast(`已切到「${ep.name}」`, 'info')
         return
@@ -2683,7 +3005,10 @@ const FAST_FAILED_THRESHOLD = 3
       setResolving(true)
       void (async () => {
         try {
-          const r = await resolveToStream(ep.url, { siteKey: ctx?.siteKey })
+          const r = await resolveToStream(ep.url, {
+            siteKey: ctx?.siteKey,
+            line: ep.source,
+          })
           if (!r) {
             toast(`「${ep.name}」解析失败，试试「解析」面板换个接口`, 'error')
             return
@@ -2761,7 +3086,7 @@ const FAST_FAILED_THRESHOLD = 3
           }
           // 优先找同名集，找不到就用第一集
           const ep = eps.find((e) => e.name === cand.episodeName) ?? eps[0]
-          const urls = await play(cand.siteKey, ep.url)
+          const urls = await play(cand.siteKey, ep.url, ep.source)
           const u = urls.find((x) => x.url)
           if (!u) {
             toast('这个片源拿不到播放地址', 'error')
@@ -2772,6 +3097,13 @@ const FAST_FAILED_THRESHOLD = 3
           // 换源等于换一集新内容，必须清掉「已播完」标记，
           // 否则换源后这一集播完不会自动继续。
           endedRef.current = false
+          // 换源视为全新内容：清掉续播目标 / 拖动残留 / 旧时长，从头播
+          resetPlaybackForNewMedia()
+          freshMediaProps()
+          setStreamHeaders(u.headers ?? {})
+          setStreamContentType(u.contentType ?? '')
+          setStreamPreview(Boolean(u.preview))
+          setStreamRealSecs(u.realSecs)
           setPlayUrl(u.url)
           setPanel('')
           toast(`已切换到「${cand.siteName}」`, 'ok')
@@ -2782,7 +3114,7 @@ const FAST_FAILED_THRESHOLD = 3
         }
       })()
     },
-    [toast],
+    [toast, resetPlaybackForNewMedia, freshMediaProps],
   )
 
   /** 下一集（片尾自动连播也调它） */
@@ -2831,6 +3163,9 @@ const FAST_FAILED_THRESHOLD = 3
     // 重播要能再次自动连播：不清这个标记的话，重播这一集播完
     // 不会跳下一集（标记还停在「已播完」）。
     endedRef.current = false
+    userSeekSeqRef.current += 1
+    pendingSeekMetaRef.current = null
+    setPendingSeek(null)
     if (engine === 'builtin') {
       const h = veRef.current
       if (!h) return
@@ -2920,6 +3255,8 @@ const FAST_FAILED_THRESHOLD = 3
    */
   const [cleanMode, setCleanMode] = useState(false)
   const cleanRef = useRef(false)
+  /** 上一轮轮询时鼠标左/右键是否按着（用于检测「按下」上升沿） */
+  const btnDownRef = useRef(false)
   useEffect(() => {
     cleanRef.current = cleanMode
   }, [cleanMode])
@@ -2961,6 +3298,20 @@ const FAST_FAILED_THRESHOLD = 3
       try {
         const c = await cursorPos()
         if (stopped) return
+        // ## mpv 子窗口里的点击检测（2026-12-23）
+        //
+        // mpv 盖在画面上时，鼠标点击由 mpv 自己处理（MBTN_LEFT cycle pause），
+        // WebView 收不到 click/mousemove —— 于是「鼠标不动、直接点一下 mpv 画面」
+        // 无法被前端识别为交互，控制条保持隐藏，用户就没法打开弹幕面板。
+        // cursor_pos 现在带回 left_down/right_down（GetAsyncKeyState），
+        // 这里做上升沿检测：一旦在窗口内按下左/右键 → 视为交互（poke）。
+        // 注意：mpv 的点击暂停仍由 mpv 自己完成，这里只负责唤出控制条。
+        const btnDown = Boolean(c.left_down || c.right_down)
+        if (btnDown && !btnDownRef.current && c.inside) {
+          lastActive.current = Date.now()
+          if (!cleanRef.current) setUiVisible(true)
+        }
+        btnDownRef.current = btnDown
         // 纯净模式下**不因鼠标移动唤出控制条** —— 用户正要截图，
         // 任何自动唤出都会毁掉那张图。
         if (!cleanRef.current && c.inside && (c.x !== lastX || c.y !== lastY)) {
@@ -3147,6 +3498,9 @@ const FAST_FAILED_THRESHOLD = 3
       seekTimerRef.current = null
       const target = seekPendingRef.current
       if (target === null) return
+      // 内置内核（HLS.js / <video>）拖动中不发 seek：每次 seek 都会重新缓冲，
+      // 连发会「又卡又不动」且 position 与目标不同步；松手时由 finish 精确 seek 一次。
+      if (engineRef.current === 'builtin') return
       // 负值 = 快速跳关键帧（后端按约定识别）
       void cmd('seek', -target).catch(() => {})
     }, 150)
@@ -3299,6 +3653,9 @@ const FAST_FAILED_THRESHOLD = 3
           seekKeyTargetRef.current = target
           seekKeyTsRef.current = now
           seekKeyHoldRef.current = true
+          // 用户手动定位：让正在进行的续播重试停手，并重置 pendingSeek 的兜底计时
+          userSeekSeqRef.current += 1
+          pendingSeekMetaRef.current = { target, at: Date.now() }
           if (now - uiTsRef.current > 100) {
             uiTsRef.current = now
             setPendingSeek(target)
@@ -3347,6 +3704,17 @@ const FAST_FAILED_THRESHOLD = 3
           // 全屏是**纯布局**行为（改 slot 的 inset），不需要发 IPC
           applyFullscreen(!fullscreenRef.current)
           break
+        // D：弹幕开/关（键盘直达，鼠标静止/控制条隐藏时也能开）
+        case 'd':
+        case 'D': {
+          eat(ev)
+          setDmOn((v) => {
+            const next = !v
+            toast(next ? '弹幕已开启' : '弹幕已关闭', 'info')
+            return next
+          })
+          break
+        }
         // H：纯净模式（截图用）。开启后控制条锁定隐藏，鼠标动也不唤出，
         // 这样 QQ/微信截图时拿到的是铺满的纯片源画面。
         case 'h':
@@ -3392,6 +3760,7 @@ const FAST_FAILED_THRESHOLD = 3
       }
       seekPendingRef.current = target
       // 顶住显示直到真实进度追上（释放逻辑见 pendingSeek 的 effect）
+      pendingSeekMetaRef.current = { target, at: Date.now() }
       setPendingSeek(target)
       void cmdRef.current('seek', target).catch(() => {})
     }
@@ -3543,12 +3912,33 @@ const FAST_FAILED_THRESHOLD = 3
   useEffect(() => {
     if (engine !== 'mpv') return
     if (liveFromCtx) return
-    if (!state?.eof) return
+    // ## 只消费 false→true 的边沿（2026-12-23，修 mpv 连环跳集 / 竞态）
+    //
+    // 实测（16:53 日志）：换集时 state 里还残留着上一集的 eof=true，
+    // 每次换集都会触发一次 nextEp → 1 秒内从第 10 集跳到第 20 集，
+    // 并伴随多次 player_open 重叠 →「mpv 连接已断开」。
+    // 现在：
+    //   1. 记住上次处理的 eof；只有「上一轮是 false、这一轮是 true」才算新播完；
+    //   2. 换集后 lastMpvEofRef 归 false、eofJumpedRef 归 false（但同一播放
+    //      周期最多自动跳一集，且两次自动跳集至少间隔 8 秒）；
+    //   3. 仍要求当前 state.url 就是本页实际打开的地址。
+    const eof = !!state?.eof
+    const prevEof = lastMpvEofRef.current
+    lastMpvEofRef.current = eof
+    if (!eof || prevEof) return
     if (endedRef.current) return
+    // 后端 fileLoaded===false 表示新文件还没 loaded：此时的 eof 是旧文件收尾事件误报
+    if (state?.fileLoaded === false) return
+    const curUrl = String(state?.url ?? '')
+    const opened = mpvOpenedUrlRef.current
+    if (!curUrl || !opened || curUrl !== opened) return
+    if (eofJumpedRef.current && Date.now() - eofJumpedAtRef.current < 8000) return
+    eofJumpedRef.current = true
+    eofJumpedAtRef.current = Date.now()
     endedRef.current = true
     toast('本集播完，继续下一集', 'info')
     nextEpRef.current()
-  }, [engine, state?.eof, liveFromCtx, toast])
+  }, [engine, state?.eof, state?.url, playUrl, liveFromCtx, toast])
 
   // ───────────────────── 弹幕：加载与匹配 ─────────────────────
 
@@ -3613,29 +4003,128 @@ const FAST_FAILED_THRESHOLD = 3
    * 释放 pendingSeek。
    *
    * 松手后滑块先显示目标值，等实际播放位置追上（差 < 1.5s）
-   * 或超时 1.5s（seek 失败/源不支持精确 seek）才交还控制权。
+   * 或兜底超时才交还控制权。
    *
-   * 没有这段：松手瞬间 pos 还是旧值，滑块会先弹回、再跳到目标，
-   * 用户看到的就是「拖动不同步」。
+   * ## 兜底计时必须用固定起点（2026-12-24 修「进度条不随拖动同步」）
+   *
+   * 旧实现：effect 依赖 [pendingSeek, pos]，每次 pos 变化（mpv 250ms 一次、
+   * 内置 timeupdate 也是）都重新 `setTimeout(…, 3000)`。
+   *   · 播放中 pos 持续变化 → 定时器被无限续命，兜底永远不会触发；
+   *   · 一旦引擎回报的位置到不了目标（seek 被丢/被夹/keyframe 落点偏差
+   *     >1.5s），滑块就永久停在目标值，实际画面/时间早已不是那里 ——
+   *     看起来就是「拖动后进度条不动、不跟播放同步」。
+   * 现在：在 ref 里记下 pendingSeek 首次出现的时间，每轮只按剩余时间重排
+   * 定时器；无论 pos 怎么变，到点一定释放。到点前若 pos 追上目标则立即释放。
    */
   useEffect(() => {
-    if (pendingSeek === null) return
+    if (pendingSeek === null) {
+      pendingSeekMetaRef.current = null
+      return
+    }
     // ←/→ 还按着：虚拟目标仍在推进，显示不能交还给 pos
     if (seekKeyHoldRef.current) return
     // 鼠标还在拖：拖动期间滑块由 dragging 接管，此时不要释放
     // （否则 pos 的旧值会在松手后把滑块拽回去，表现为「拖完跳一下」）
     if (draggingRef.current !== null) return
+    let meta = pendingSeekMetaRef.current
+    if (!meta || meta.target !== pendingSeek) {
+      meta = { target: pendingSeek, at: Date.now() }
+      pendingSeekMetaRef.current = meta
+    }
     // 位置已接近目标 → 立刻释放
     if (Math.abs(pos - pendingSeek) < 1500) {
+      pendingSeekMetaRef.current = null
       setPendingSeek(null)
       return
     }
-    // 兜底：最多顶 3 秒（HLS 大跳转的重新缓冲经常超过 1.5s），
-    // 避免 seek 失败/源不支持时卡住不动
-    const timer = window.setTimeout(() => setPendingSeek(null), 3000)
+    // 兜底：从松手那一刻算起最多顶 5 秒（云端大文件 / HLS 大跳转重新缓冲
+    // 可能 1.5–3s，给足余量；但到点必须交还真实位置，不能无限顶住）
+    const left = Math.max(0, 5000 - (Date.now() - meta.at))
+    const timer = window.setTimeout(() => {
+      pendingSeekMetaRef.current = null
+      setPendingSeek(null)
+    }, left)
     return () => window.clearTimeout(timer)
   }, [pendingSeek, pos])
 
+
+  /**
+   * ## mpv 内核的弹幕：整集生成 ASS 字幕轨（libass 渲染，左右横向滚动）
+   *
+   * mpv 是 Windows 原生子窗口，永远盖在 WebView2 之上 —— HTML 的 DanmakuLayer
+   * 在内置内核（<video> 在 WebView 里）能正常显示，但在 mpv 内核下被 mpv
+   * 窗口整个盖住。旧做法是用 `show-text` 把当前 6 条贴在左上角，结果是上下
+   * 堆叠的静态文字（用户反馈「弹幕要左右分发，不要上下分发」）。
+   *
+   * 现在改用标准 ASS 字幕：滚动弹幕 `\move` 从右往左横穿、按轨道分行；
+   * 固定弹幕居中停留 4 秒。整集一次性生成（纯文本计算、毫秒级），只在
+   * 换集/开关弹幕/调整弹幕设置时重发；时间轴就是播放时间轴，暂停/拖动自动同步。
+   * 关闭弹幕、切回内置内核或离开播放页时发空串，让后端移除弹幕字幕轨。
+   */
+  const mpvDmSigRef = useRef('')
+  useEffect(() => {
+    if (engine !== 'mpv') return
+    const clear = () => {
+      if (mpvDmSigRef.current !== '') {
+        mpvDmSigRef.current = ''
+        void playerCommand({ action: 'mpvDanmaku', text: '' }).catch(() => {})
+      }
+    }
+    if (!dmOn || liveFromCtx || dmItems.length === 0) {
+      clear()
+      return
+    }
+    // 签名：弹幕集（条数+首尾时间+首条文本）+ 显示偏好 + 当前地址
+    // 相同就不重复下发（mpv 每次换集都会清掉旧字幕轨，地址变化必须重发）。
+    const first = dmItems[0]
+    const last = dmItems[dmItems.length - 1]
+    const sig = [
+      dmItems.length,
+      first?.timeMs ?? 0,
+      last?.timeMs ?? 0,
+      first?.text ?? '',
+      dmScale,
+      dmOpacity,
+      dmArea,
+      dmSpeed,
+      playUrl.slice(-24),
+      // 新文件真正 loaded（false→true）后再重发一次：换集时 loadfile 会清掉旧字幕轨，
+      // 若弹幕数据比 player_open 先到，这里保证字幕在文件就绪后补挂上。
+      state?.fileLoaded === true ? 'L' : 'N',
+    ].join('|')
+    if (sig === mpvDmSigRef.current) return
+    // ## 防抖：拖动面板滑杆时只在停手后重发一次
+    //
+    // 字号/透明度/区域/速度任一变化都会重建整份 ASS（上万条，约 2MB）。
+    // 原来每次 onChange（拖动一格）都立刻下发：既卡，又让后端连续重挂字幕轨，
+    // 并发时 mpv 还会因临时文件被下一轮清理而报错丢轨。
+    // 这里等 200ms 静默后再发最终值；后端另有 danmaku_lock 串行化。
+    const timer = window.setTimeout(() => {
+      if (sig === mpvDmSigRef.current) return
+      mpvDmSigRef.current = sig
+      const ass = buildDanmakuAss(dmItems, {
+        scale: dmScale,
+        opacity: dmOpacity,
+        areaRatio: dmArea,
+        speed: dmSpeed,
+      })
+      void playerCommand({ action: 'mpvDanmaku', text: ass }).catch(() => {
+        /* mpv 刚退出/正在换集时忽略；下一集/下次开启会重发 */
+        mpvDmSigRef.current = ''
+      })
+    }, 200)
+    return () => window.clearTimeout(timer)
+  }, [engine, dmOn, dmItems, liveFromCtx, dmScale, dmOpacity, dmArea, dmSpeed, playUrl, state?.fileLoaded])
+
+  // 离开播放页/切回内置时清掉 mpv 的弹幕字幕轨（上面的 effect cleanup 只管定时器）
+  useEffect(() => {
+    if (engine !== 'mpv') return
+    return () => {
+      mpvDmSigRef.current = ''
+      // 离开/切内核即时清除；注意不要等防抖计时器（组件都已卸载）
+      void playerCommand({ action: 'mpvDanmaku', text: '' }).catch(() => {})
+    }
+  }, [engine])
 
   // 静音状态也按内核分流：`state?.muted` 是 mpv 的，内置内核下恒 false。
   const muted = engine === 'builtin' ? veState.muted : (state?.muted ?? false)
@@ -3947,7 +4436,9 @@ const FAST_FAILED_THRESHOLD = 3
                     ? '手动换源'
                     : panel === 'parse'
                       ? '解析线路'
-                      : '弹幕'}
+                      : panel === 'engine'
+                        ? '播放内核'
+                        : '弹幕'}
               </span>
               <button
                 type="button"
@@ -4004,6 +4495,55 @@ const FAST_FAILED_THRESHOLD = 3
                     toast(`解析线路：${name}`, 'info')
                   }}
                 />
+              ) : null}
+
+              {panel === 'engine' ? (
+                <div className="psheet__form">
+                  <p className="psheet__hint u-dim">
+                    选择播放内核。mpv 为默认；内置内核的点击暂停、拖进度、全屏更顺。
+                    播放中切换会接着当前进度。
+                  </p>
+                  <button
+                    type="button"
+                    className={['psheet__opt', engine === 'mpv' ? 'is-on' : ''].join(' ')}
+                    onClick={() => {
+                      if (engine === 'mpv') {
+                        setPanel('')
+                        return
+                      }
+                      engineExplicitRef.current = true
+                      setPlayerEngine('mpv')
+                      setEngine('mpv')
+                      setPanel('')
+                      toast('已切换到 mpv 解码', 'info')
+                    }}
+                  >
+                    <span className="psheet__opt-label">mpv（默认）</span>
+                    <span className="psheet__opt-desc u-dim">
+                      自带解码器 · H.265 / AV1 / 私有协议都能放
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={['psheet__opt', engine === 'builtin' ? 'is-on' : ''].join(' ')}
+                    onClick={() => {
+                      if (engine === 'builtin') {
+                        setPanel('')
+                        return
+                      }
+                      engineExplicitRef.current = true
+                      setPlayerEngine('builtin')
+                      setEngine('builtin')
+                      setPanel('')
+                      toast('已切换到内置解码', 'info')
+                    }}
+                  >
+                    <span className="psheet__opt-label">内置</span>
+                    <span className="psheet__opt-desc u-dim">
+                      WebView 原生 &lt;video&gt; · 交互最顺
+                    </span>
+                  </button>
+                </div>
               ) : null}
 
               {panel === 'danmaku' ? (
@@ -4198,6 +4738,11 @@ const FAST_FAILED_THRESHOLD = 3
                 min={0}
                 max={Math.max(1, durForUi)}
                 step={1}
+                style={
+                  {
+                    '--p': `${Math.max(0, Math.min(100, ((dragging !== null ? dragging : pendingSeek !== null ? pendingSeek : Math.min(pos, Math.max(1, durForUi))) / Math.max(1, durForUi)) * 100))}%`,
+                  } as React.CSSProperties
+                }
                 value={
                   dragging !== null
                     ? dragging
@@ -4206,16 +4751,33 @@ const FAST_FAILED_THRESHOLD = 3
                       : Math.min(pos, Math.max(1, durForUi))
                 }
                 onPointerDown={(e) => {
-                  const v = Number((e.target as HTMLInputElement).value)
+                  // 指针捕获：拖出控件外（快速甩到屏幕边缘）也能持续收到事件
+                  try {
+                    ;(e.currentTarget as HTMLInputElement).setPointerCapture(e.pointerId)
+                  } catch {
+                    /* 某些环境不支持 pointer capture，忽略 */
+                  }
+                  const v = Number((e.currentTarget as HTMLInputElement).value)
                   draggingRef.current = v
                   setDragging(v)
                   seekPendingRef.current = v
+                  // 新一轮拖动：作废上一轮 pendingSeek 的兜底计时；用户手动定位，
+                  // 正在进行的续播重试立即让路（userSeekSeqRef）。
+                  userSeekSeqRef.current += 1
+                  pendingSeekMetaRef.current = null
+                  setPendingSeek(null)
                   // 指针可能在进度条**外面**松开（快速拖到边缘再抬手），
                   // 那样 input 的 onPointerUp 不触发 → dragging 卡住、
                   // 滑块永远不再跟随播放进度。这里统一定稿。
                   const finish = () => {
                     const cur = draggingRef.current
                     draggingRef.current = null
+                    // 取消拖动中尚未触发的快速 seek：否则松手后 150ms 它才发，
+                    // 用负值（absolute+keyframes）把刚定稿的精确位置又改成关键帧位置。
+                    if (seekTimerRef.current !== null) {
+                      window.clearTimeout(seekTimerRef.current)
+                      seekTimerRef.current = null
+                    }
                     if (cur !== null) {
                       setPendingSeek(cur)
                       void cmd('seek', cur).catch(() => {})
@@ -4224,12 +4786,13 @@ const FAST_FAILED_THRESHOLD = 3
                     setDragging(null)
                     window.removeEventListener('pointerup', finish, true)
                     window.removeEventListener('pointercancel', finish, true)
+                    window.removeEventListener('lostpointercapture', finish, true)
                   }
                   window.addEventListener('pointerup', finish, true)
                   window.addEventListener('pointercancel', finish, true)
                 }}
                 onInput={(e) => {
-                  const v = Number((e.target as HTMLInputElement).value)
+                  const v = Number((e.currentTarget as HTMLInputElement).value)
                   if (draggingRef.current !== null) {
                     draggingRef.current = v
                     setDragging(v)
@@ -4239,9 +4802,13 @@ const FAST_FAILED_THRESHOLD = 3
                   }
                 }}
                 onChange={(e) => {
-                  // 键盘（方向键）或直接点击也会走这里：没在拖动就精确 seek
-                  const v = Number(e.target.value)
+                  // 键盘（方向键）或直接点击也会走这里：没在拖动就精确 seek。
+                  // 同时设置 pendingSeek 顶住显示，避免松手/按键瞬间滑块弹回旧值。
+                  const v = Number(e.currentTarget.value)
                   if (draggingRef.current === null) {
+                    userSeekSeqRef.current += 1
+                    pendingSeekMetaRef.current = null
+                    setPendingSeek(v)
                     void cmd('seek', v)
                   }
                 }}
@@ -4341,6 +4908,11 @@ const FAST_FAILED_THRESHOLD = 3
               // 上限随内核：内置 100（video.volume ≤ 1.0）、mpv 130。
               // 写死 130 时内置内核的实际值顶多到 100，滑块永远差一截拉不到头。
               max={volMax}
+              style={
+                {
+                  '--p': `${Math.max(0, Math.min(100, ((muted ? 0 : volume) / Math.max(1, volMax)) * 100))}%`,
+                } as React.CSSProperties
+              }
               value={muted ? 0 : volume}
               onChange={(e) => void cmd('volume', Number(e.target.value))}
               aria-label="音量"
@@ -4444,58 +5016,42 @@ const FAST_FAILED_THRESHOLD = 3
               状态存在 localStorage（`mediahub.player.qualityOn.v1`），
               换集、换源、重启应用都能记住。
             */}
-            <Focusable
-              id="player-quality"
-              group="chrome"
-              className={['player__icon-btn', qualityOn ? 'is-on' : ''].join(' ')}
-              onActivate={() => {
-                const next = !qualityOn
-                setQualityOnPersisted(next)
-                // 必须真正下发到播放器：内置内核走 CSS filter，
-                // mpv 走 set_property("vf"…) 滤镜链，两边都要通知。
-                if (engine === 'mpv' || state?.open) {
-                  void cmd('quality', next ? 1 : 0)
-                }
-                toast(
-                  next ? '已开启画质增强（画面更锐利通透）' : '已关闭画质增强',
-                  'info',
-                )
-              }}
-              ariaLabel={`画质增强：${qualityOn ? '开' : '关'}`}
-              title="臻彩画质增强"
-            >
-              <IconSparkle size={20} />
-            </Focusable>
+            {/* 2026-12-23：臻彩/画质增强按钮只在「内置内核」显示；mpv 内核下隐藏它
+                （mpv 的 vf 滤镜链实际效果不稳定，用户要求 mpv 下不要显示该按钮）。 */}
+            {engine === 'builtin' ? (
+              <Focusable
+                id="player-quality"
+                group="chrome"
+                className={['player__icon-btn', qualityOn ? 'is-on' : ''].join(' ')}
+                onActivate={() => {
+                  const next = !qualityOn
+                  setQualityOnPersisted(next)
+                  // 内置内核走 CSS filter（mpv 下不显示此按钮，无需下发）。
+                  if (engine === 'builtin') {
+                    void cmd('quality', next ? 1 : 0)
+                  }
+                  // 2026-12-23：按用户要求取消臻彩/画质增强的切换提示（不再弹 toast，
+                  // 也不再显示悬停 title「臻彩画质增强」）；开关状态仍通过按钮高亮体现。
+                }}
+                ariaLabel={`画质增强：${qualityOn ? '开' : '关'}`}
+              >
+                <IconSparkle size={20} />
+              </Focusable>
+            ) : null}
 
-            {/*
-              解码内核切换（内置 ⇄ mpv）。
-              画面上遇到放不了的格式（H.265/AV1/私有协议）时，
-              不用退出播放页去设置里改，就地一键换内核。
-              图标 + 高亮表示当前用的是哪个：芯片=内置，胶片=mpv。
-            */}
+            {/* 播放内核切换：控制条只显示图标，点开后在浮层里选择 mpv / 内置 */}
             <Focusable
               id="player-engine"
               group="chrome"
-              className={[
-                'player__icon-btn',
-                'player__engine-btn',
-                engine === 'mpv' ? 'player__engine-btn--mpv' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
+              className={['player__icon-btn', engine === 'mpv' ? 'is-on' : ''].join(' ')}
               onActivate={() => {
-                const next = engine === 'builtin' ? 'mpv' : 'builtin'
-                // 手动切换是明确选择：允许落盘到本片记忆
-                engineExplicitRef.current = true
-                setPlayerEngine(next)
-                setEngine(next)
-                toast(`已切换到 ${next === 'mpv' ? 'mpv 解码' : '内置解码'}`, 'info')
+                setEpPanelOpen(false)
+                setPanel((p) => (p === 'engine' ? '' : 'engine'))
               }}
-              ariaLabel={`解码内核：${engine === 'builtin' ? '内置' : 'mpv'}（点击切换）`}
+              ariaLabel={`播放内核：${engine === 'builtin' ? '内置' : 'mpv'}（点击切换）`}
+              title={`播放内核：${engine === 'builtin' ? '内置' : 'mpv'}（点击切换）`}
             >
-              {/* 两个内核共用同一个图标，状态只靠右侧文字标签区分 */}
               <IconDecode size={20} />
-              <span className="player__engine-tag">{engine === 'builtin' ? '内置' : 'mpv'}</span>
             </Focusable>
 
             <Focusable

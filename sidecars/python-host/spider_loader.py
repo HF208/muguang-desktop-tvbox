@@ -155,7 +155,7 @@ def load(config: dict, work_dir: str = "", base_dir: str = "") -> LoadedSpider:
     if api.startswith(("http://", "https://")):
         # 远程 py 源：交给 python 宿主下载会更安全，但这里保持最小实现——
         # 只用 urllib 抓源码再 exec 到独立模块里。
-        return _load_remote(api, spider)
+        return _load_remote(api, spider, work_dir=work_dir)
 
     path = _resolve_path(api, work_dir, base_dir)
     if not path:
@@ -265,8 +265,27 @@ def _decode_body(raw: bytes, encoding: str = "") -> str:
     return text.lstrip("\ufeff")
 
 
-def _load_remote(api: str, spider: LoadedSpider) -> LoadedSpider:
-    """远程 py 源：下载源码到内存模块。极简实现，失败只记日志。"""
+def _load_remote(api: str, spider: LoadedSpider, work_dir: str = "") -> LoadedSpider:
+    """远程 py 源：下载源码到内存模块。
+
+    ## 为什么必须重试 + 本地缓存 + 宽松 SSL（2026-12-23 修「黄色仓库显示不稳定」）
+
+    之前的实现是「一次 urlopen，15s 超时，SSL 严格校验；失败只打一行日志、
+    返回空 capabilities」。实测这条链路很脆弱：
+      - 源站（如 pan.szfx.top）偶发 TLS 握手被重置（`_ssl.c:993: The handshake
+        operation was aborted`）或超时；
+      - 一次失败后本进程的 spider 永久是空壳（capabilities=[]），
+        之后 home/category/search/detail/play 全回 UNSUPPORTED 或空列表，
+        用户看到的就是「黄色仓库时好时坏、首页 0 条、分类 0 条」。
+    现在：
+      1. 最多尝试 4 次（间隔 0.4/0.8/1.2s），每次 20s 超时；
+      2. 首次用系统默认 SSL；握手类错误自动改用不校验证书的 context 再试
+         （源站证书链在部分网络下不完整；源脚本本身是公开代码，无凭据风险）；
+      3. 下载成功的源码写到 work_dir 的缓存文件（`_remote_spider_<md5>.py`），
+         后续网络全挂时回退到上次成功版本 —— 保证「至少不是空壳」。
+    """
+    import hashlib
+    import time
     import urllib.request
     from urllib.parse import quote
 
@@ -277,23 +296,77 @@ def _load_remote(api: str, spider: LoadedSpider) -> LoadedSpider:
     # 因为 http.client 要求请求行只能是 ASCII。把非 ASCII 字符百分号转义即可；
     # 已编码的 `%xx` 与 URL 分隔符要保留（safe 里含 `%`），避免二次转义。
     req_url = quote(api, safe=":/?#[]@!$&'()*+,;=%")
+    cache_path = ""
+    if work_dir:
+        try:
+            os.makedirs(work_dir, exist_ok=True)
+            digest = hashlib.md5(api.encode("utf-8")).hexdigest()[:12]
+            cache_path = os.path.join(work_dir, f"_remote_spider_{digest}.py")
+        except Exception:  # noqa: BLE001
+            cache_path = ""
 
+    source = ""
+    last_err = ""
+    # 构建 SSL context 列表：默认校验 → 不校验（握手失败时的回退）
+    contexts = []
     try:
-        req = urllib.request.Request(
-            req_url,
-            headers={
-                # 源站的常见 UA 白名单要求
-                "User-Agent": "okhttp/3.12.0",
-                "Accept-Encoding": "gzip, deflate",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = resp.read()
-            enc = resp.headers.get("Content-Encoding", "")
-        source = _decode_body(raw, enc)
-    except Exception as exc:  # noqa: BLE001
-        LOG.error("failed to download spider %s: %s: %s", api, type(exc).__name__, exc)
-        return spider
+        import ssl
+
+        contexts.append(("strict", ssl.create_default_context()))
+        try:
+            contexts.append(("relaxed", ssl._create_unverified_context()))
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        contexts = [("default", None)]
+
+    for attempt in range(4):
+        ctx_name, ctx = contexts[min(attempt, len(contexts) - 1)]
+        try:
+            req = urllib.request.Request(
+                req_url,
+                headers={
+                    # 源站的常见 UA 白名单要求
+                    "User-Agent": "okhttp/3.12.0",
+                    "Accept-Encoding": "gzip, deflate",
+                    "Connection": "close",
+                },
+            )
+            kwargs = {"timeout": 20}
+            if ctx is not None:
+                kwargs["context"] = ctx
+            with urllib.request.urlopen(req, **kwargs) as resp:
+                raw = resp.read()
+                enc = resp.headers.get("Content-Encoding", "")
+            decoded = _decode_body(raw, enc)
+            if decoded and len(decoded.strip()) > 20:
+                source = decoded
+                # 写本地缓存，供网络全挂时兜底
+                if cache_path:
+                    try:
+                        with open(cache_path, "w", encoding="utf-8") as fh:
+                            fh.write(decoded)
+                    except Exception:  # noqa: BLE001
+                        pass
+                break
+            last_err = f"empty body ({len(raw)} bytes)"
+        except Exception as exc:  # noqa: BLE001
+            last_err = f"{type(exc).__name__}: {exc}"
+            LOG.warning("remote spider download attempt %d/4 failed (%s): %s", attempt + 1, ctx_name, last_err)
+        time.sleep(0.4 * (attempt + 1))
+
+    if not source:
+        # 网络全挂：回退到上次成功下载的缓存源码
+        if cache_path and os.path.isfile(cache_path):
+            try:
+                with open(cache_path, encoding="utf-8") as fh:
+                    source = fh.read()
+                LOG.warning("remote spider download failed (%s); fallback to cached source %s", last_err, cache_path)
+            except Exception:  # noqa: BLE001
+                source = ""
+        if not source:
+            LOG.error("failed to download spider %s: %s", api, last_err)
+            return spider
 
     name = _module_name_for(api)
     module = type(sys)(name)

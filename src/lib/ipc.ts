@@ -101,6 +101,15 @@ export const setWindowFullscreen = (on: boolean) =>
  */
 export const getWindowFullscreen = () => call<boolean>('get_window_fullscreen')
 
+/**
+ * 通知后端：前端首帧已经画好。
+ * 后端收到后立即停止「启动期窗口兜底」——之后用户点最小化不会再被弹回来。
+ */
+export const uiReady = () => call<void>('ui_ready')
+
+/** 标题栏「最小化」：走后端命令（多一条日志），失败时标题栏自行回退到窗口 API。 */
+export const windowMinimize = () => call<void>('window_minimize')
+
 // ───────────────────────── 订阅 ─────────────────────────
 
 export const listSubscriptions = () => call<Subscription[]>('list_subscriptions')
@@ -202,8 +211,16 @@ export const search = (siteKey: string, key: string, page: number, quick: boolea
 export const detail = (siteKey: string, id: string) =>
   call<Detail>('detail', { siteKey, id })
 
-export const play = (siteKey: string, flag: string) =>
-  call<PlayUrl[]>('play', { siteKey, flag })
+/**
+ * 取播放地址。
+ *
+ * `flag` 是剧集标识（详情里的 `episodes[].url`）；`line` 是该集所属的
+ * **播放线路名**（`vod_play_from`）。网盘 JAR 源的 `playerContent(flag, id)`
+ * 要求第一个参数是线路名（用它判断夸克/UC/百度），第二个参数才是剧集标识；
+ * 不传 line 时后端退回旧行为（把剧集标识同时当 flag 与 id），仅兼容老数据。
+ */
+export const play = (siteKey: string, flag: string, line?: string) =>
+  call<PlayUrl[]>('play', { siteKey, flag, line: line ?? null })
 
 /**
  * 把「需要特殊请求头才能播」的地址登记到后端流代理，换回一个本地地址。
@@ -395,6 +412,8 @@ export interface HistoryEntry {
   pic?: string
   episodeName: string
   episodeUrl: string
+  /** 所属播放线路名（TVBox 的 vod_play_from）；老数据可能没有 */
+  source?: string
   positionMs: number
   durationMs: number
   updatedAtMs: number
@@ -806,8 +825,12 @@ export const playerCommand = (cmd: {
      * 两个内核都必须响应，否则用户在 mpv 下点开关毫无反应。
      */
     | 'quality'
+    /** mpv 内核：把当前应显示的弹幕文本交给 mpv 原生 OSD 渲染 */
+    | 'mpvDanmaku'
 
   value?: number
+  /** 文本载荷（mpv 弹幕 OSD 用） */
+  text?: string
 }) => call<PlayerState>('player_command', { cmd })
 
 export const playerState = () => call<PlayerState>('player_state')
@@ -831,6 +854,10 @@ export interface CursorInfo {
   x: number
   y: number
   inside: boolean
+  /** 鼠标左键当前是否按下（mpv 子窗口盖住画面时，前端据此感知点击） */
+  left_down: boolean
+  /** 鼠标右键当前是否按下 */
+  right_down: boolean
 }
 
 export const cursorPos = () => call<CursorInfo>('cursor_pos')
@@ -872,18 +899,20 @@ export const diagReport = () => call<string>('diag_report')
 export interface ReleaseMirror {
   name: string
   url: string
-  /** 提取码之类的提示，空串表示没有 */
+  /** 说明（如「最新版本都在这里发布」），空串表示没有 */
   note: string
 }
 
-/** 检查更新结果。网盘查不到版本号，所以 hasUpdate 恒为 false。 */
+/** 检查更新结果（GitHub Releases）。 */
 export interface UpdateInfo {
   current: string
-  /** 主推发布页（mirrors[0]，兼容旧字段） */
+  /** 主推发布页（有新版本时为最新 Release 链接，否则为 Releases 列表） */
   page: string
-  /** 全部网盘入口 */
+  /** 发布入口（GitHub Releases / 仓库） */
   mirrors: ReleaseMirror[]
   hasUpdate: boolean
+  /** GitHub 最新 Release 的 tag（查询失败为空串） */
+  latest: string
 }
 
 export const checkUpdate = () => call<UpdateInfo>('check_update')
@@ -1132,6 +1161,9 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     case 'player_state':
       return mockResult<unknown>({ ...mockPlayer }) as Promise<T>
     case 'player_set_rect':
+      return mockResult<unknown>(undefined) as Promise<T>
+    case 'ui_ready':
+    case 'window_minimize':
       return mockResult<unknown>(undefined) as Promise<T>
     case 'player_hw_mode':
       return mockResult<unknown>({

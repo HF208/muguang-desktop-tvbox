@@ -3,6 +3,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import './styles/global.css'
+// 2026-12-23 全局视觉升级层：必须放在所有组件 CSS 之后引入，才能稳定覆盖。
+import './styles/redesign.css'
 import { applyTheme, getTheme } from './lib/theme'
 import { applyFontPrefs, getFont, getSize } from './lib/fontPrefs'
 

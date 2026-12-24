@@ -39,6 +39,8 @@ import './Search.css'
 interface SearchProps {
   /** 初始关键词（从首页搜索框带过来） */
   initialKeyword: string
+  /** 从豆瓣等元数据页自动跳转过来时：默认搜全部订阅，而不是只搜当前订阅 */
+  searchAll?: boolean
   onBack: () => void
   onOpenItem: (siteKey: string, item: Item) => void
   toast: PushToast
@@ -67,6 +69,19 @@ interface SearchCache {
   subs: Subscription[]
 }
 let CACHE: SearchCache | null = null
+
+/**
+ * 用户最近一次**手动**选择的搜索作用域（订阅 id；'' = 全部订阅）。
+ *
+ * ## 为什么需要它
+ *
+ * 搜索页每次挂载（新的关键词、退出再进）都会重新初始化作用域。之前新关键词
+ * 一律回到「当前订阅」，而用户手动切到某个订阅/全部之后换个词又被打回默认 ——
+ * 表现为「没记住当前订阅」。这里把选择存到模块级，同时记下当时的
+ * 「当前订阅」快照：只要用户没在订阅页切换过当前订阅，就沿用手动选择；
+ * 一旦当前订阅变了（用户切了订阅），以新的当前订阅为准。
+ */
+let SAVED_SCOPE: { subId: string; activeAtSave: string } | null = null
 
 export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: SearchProps) {
   const cached = CACHE
@@ -99,6 +114,8 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
   const [subs, setSubs] = useState<Subscription[]>(hit ? cached.subs : [])
   /** '' = 全部订阅；其它 = 订阅 id */
   const [scopeSub, setScopeSub] = useState(hit ? cached.scopeSub : '')
+  /** subs 的 ref 镜像：run() 写缓存时要用最新列表（state 在异步闭包里可能是旧值） */
+  const subsRef = useRef<Subscription[]>([])
 
   /** 本次搜索已收到的流式结果数（用于判断是否已有内容可显示） */
   const partialCount = useRef(0)
@@ -182,7 +199,7 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
         elapsed: r.elapsedMs,
         picked: 'all',
         scopeSub: scope,
-        subs: CACHE?.subs ?? [],
+        subs: CACHE?.subs?.length ? CACHE.subs : subsRef.current,
       }
     } catch (e) {
       toast(errText(e), 'error')
@@ -216,11 +233,31 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
       try {
         const [list, act] = await Promise.all([listSubscriptions(), activeSubscription()])
         if (!alive) return
-        setSubs(list.filter((s) => s.enabled !== false))
-        // 默认作用域 = 当前订阅（点播页正在用的那个）
-        if (act) {
+        // 列表过滤掉被停用的，但作用域判断仍按后端「当前订阅」的 id 来。
+        const usable = list.filter((s) => s.enabled !== false)
+        subsRef.current = usable
+        setSubs(usable)
+        // ## 作用域：永远跟随「当前订阅」
+        //
+        // 2026-12-23 用户反馈：搜索结果页没按当前订阅走、也没记住当前订阅。
+        // 根因是这里曾经让 `searchAll`（豆瓣元数据页「搜索其他来源」跳转）
+        // 把作用域强制成「全部订阅」—— 用户明明选了订阅，结果却拉了 825 个站
+        // 的聚合（日志实证：作用域 全部 → 0 条，当前订阅 → 49 条）。
+        // 现在一律以「当前订阅」为准；豆瓣详情页跳转也传 `scopeAll`，这里忽略它。
+        //
+        // 若用户此前在搜索页**手动**选过作用域，且期间没有切换过当前订阅，
+        // 则沿用手动选择（记住当前订阅/选择）。
+        const remembered =
+          SAVED_SCOPE && SAVED_SCOPE.activeAtSave === act ? SAVED_SCOPE.subId : null
+        if (remembered !== null) {
+          scope = remembered
+          setScopeSub(remembered)
+        } else if (act) {
           scope = act
           setScopeSub(act)
+        } else {
+          scope = ''
+          setScopeSub('')
         }
       } catch {
         /* 拿不到订阅列表就退回「全部订阅」 */
@@ -397,6 +434,13 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
                   className={`srch__scope-item ${scopeSub === '' ? 'is-on' : ''}`}
                   onClick={() => {
                     setScopeSub('')
+                    void activeSubscription()
+                      .then((act) => {
+                        SAVED_SCOPE = { subId: '', activeAtSave: act || '' }
+                      })
+                      .catch(() => {
+                        SAVED_SCOPE = { subId: '', activeAtSave: '' }
+                      })
                     if (keyword.trim()) void run(keyword, '')
                   }}
                 >
@@ -412,6 +456,13 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
                       title={s.name || s.spec}
                       onClick={() => {
                         setScopeSub(s.id)
+                        void activeSubscription()
+                          .then((act) => {
+                            SAVED_SCOPE = { subId: s.id, activeAtSave: act || '' }
+                          })
+                          .catch(() => {
+                            SAVED_SCOPE = { subId: s.id, activeAtSave: '' }
+                          })
                         if (keyword.trim()) void run(keyword, s.id)
                       }}
                     >
