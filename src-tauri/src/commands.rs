@@ -4254,7 +4254,22 @@ pub struct UpdateInfo {
     pub has_update: bool,
     /// GitHub 最新 Release 的 tag（查询失败为空串）。
     pub latest: String,
+    /// 当前版本（或最新已发布版本）的更新要点，关于页「检查更新」时展示。
+    pub notes: Vec<String>,
 }
+
+/// 当前版本的更新要点（与 README 「更新内容」同步维护；发新版时在这里追加）。
+///
+/// 只在编译期常量里，不走网络：GitHub 被限流/离线时也能看到「这版改了什么」。
+pub const RELEASE_NOTES: &[&str] = &[
+    "网盘：宿主侧免转存直连云播（夸克 / UC 官方 file/download；百度 fty 签名 share/list→dlink 直连，受限时如实提示改用原画），登录态 Cookie 启动时自动恢复，网盘账号面板升级",
+    "播放器：默认 mpv 内核 + 内嵌子窗口；mpv 弹幕改为整集 ASS 字幕轨（横向滚动、分轨防重叠）",
+    "性能：调优 mpv 渲染参数，修复 4K 片源片头一卡一卡",
+    "控制条：进度条拖动实时同步（内置 / mpv 两端内核）；切换下一集时长与进度正确刷新",
+    "窗口：最小化后不再被启动兜底逻辑拉回；内核切换改为图标 + 浮层选择 mpv / 内置",
+    "源适配：历史续播带线路名与请求头；搜索按当前订阅作用域；详情页 / 选集布局修复",
+    "界面：全局视觉升级（影院深色 + 蓝紫 / 青蓝强调），侧边栏、标题栏、关于页改版，新增网盘独立页面",
+];
 
 /// 发布入口的序列化形态。
 #[derive(serde::Serialize)]
@@ -4305,6 +4320,7 @@ pub async fn check_update() -> Result<UpdateInfo> {
         mirrors,
         has_update,
         latest,
+        notes: RELEASE_NOTES.iter().map(|s| s.to_string()).collect(),
     })
 }
 

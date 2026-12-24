@@ -285,6 +285,36 @@
   gap: var(--sp-2);
 }
 
+/* 本次更新内容：检查更新浮层内的要点列表（与 README 更新日志同步） */
+.about__notes {
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--r-btn);
+  background: var(--bg-soft);
+  border: 1px solid var(--line-soft);
+}
+
+.about__notes-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+
+.about__notes-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--text-dim, var(--muted, #b8c0d0));
+}
+
+.about__notes-list li {
+  margin: 0;
+  word-break: break-word;
+}
+
 .about__mirror {
   display: flex;
   align-items: center;

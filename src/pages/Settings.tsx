@@ -552,6 +552,7 @@ function AboutPanel({ toast }: { toast: PushToast }) {
     latest: string
     hasUpdate: boolean
     mirrors: ReleaseMirror[]
+    notes: string[]
   } | null>(null)
 
   useEffect(() => {
@@ -599,6 +600,7 @@ function AboutPanel({ toast }: { toast: PushToast }) {
         latest: r.latest ?? '',
         hasUpdate: !!r.hasUpdate,
         mirrors: list,
+        notes: r.notes ?? [],
       })
       if (r.hasUpdate) {
         toast(`发现新版本 ${r.latest}（当前 v${r.current}）`, 'info')
@@ -685,6 +687,16 @@ function AboutPanel({ toast }: { toast: PushToast }) {
               ✕
             </Focusable>
           </header>
+          {update.notes.length > 0 ? (
+            <div className="about__notes" aria-label="本次更新内容">
+              <div className="about__notes-title">本次更新内容（v{update.hasUpdate && update.latest ? update.latest.replace(/^v/i, '') : update.current}）</div>
+              <ul className="about__notes-list">
+                {update.notes.map((n, i) => (
+                  <li key={i}>{n}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <div className="about__mirrors-list">
             {update.mirrors.map((m, i) => (
               <Focusable

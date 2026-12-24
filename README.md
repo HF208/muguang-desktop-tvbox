@@ -51,9 +51,15 @@ Windows 10/11 桌面影音聚合中心 · Tauri 2 + Rust 内核 + WebView2 大�
 <th>MD5 校验</th>
 </tr>
 <tr>
-<td><b>v0.1.2</b>（最新）</td>
+<td><b>v0.2.0</b>（最新）</td>
+<td><a href="https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.0/muguang-v0.2.0.7z">muguang-v0.2.0.7z</a></td>
+<td><b>215.3 MB</b>（整卷）</td>
+<td><code>EC2B27004364FA96A170D42FDFB026E7</code></td>
+</tr>
+<tr>
+<td>v0.1.2（旧版）</td>
 <td><a href="https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z">muguang-v0.1.2.7z</a></td>
-<td><b>208.6 MB</b>（整卷）</td>
+<td>208.6 MB（整卷）</td>
 <td><code>110E6CD65326832B97AF176990ABF7D3</code></td>
 </tr>
 <tr>
@@ -66,7 +72,7 @@ Windows 10/11 桌面影音聚合中心 · Tauri 2 + Rust 内核 + WebView2 大�
 
 <div align="center">
 
-[![下载 v0.1.2](https://img.shields.io/badge/⬇_下载-muguang--v0.1.2.7z-4f8cff?style=for-the-badge)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z)
+[![下载 v0.2.0](https://img.shields.io/badge/⬇_下载-muguang--v0.2.0.7z-4f8cff?style=for-the-badge)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.0/muguang-v0.2.0.7z)
 
 </div>
 
@@ -75,7 +81,7 @@ Windows 10/11 桌面影音聚合中心 · Tauri 2 + Rust 内核 + WebView2 大�
 > Windows，需先安装 [7-Zip](https://www.7-zip.org/)。
 
 ```diff
-+ 1. 下载 muguang-v0.1.2.7z
++ 1. 下载 muguang-v0.2.0.7z
 + 2. 右键 → 7-Zip → 解压到任意目录
 + 3. 双击 暮光.exe 即可运行（便携版，无需安装）
 ```
@@ -169,6 +175,55 @@ udp/rtp → 本地 HTTP，频道健康探测，XMLTV 时区归一。
 ## 🆕 更新内容
 
 <details open>
+<summary><b>v0.2.0</b> · 2026/12/24 · 10 项修复与新增</summary>
+
+<br />
+
+**1. 新增网盘「免转存直连云播」（夸克 / UC / 百度）与网盘账号独立页面**
+
+**夸克 / UC**：宿主侧直接向官方 `file/download` 换取 CDN 直链并交宿主 `StreamProxy` 透传 Range（不再经源 JVM 里的本机代理管道，拖动/长时间播放更稳，也不依赖那只 JVM 一直活着）。**百度**：按 WinBox 同款 fty 签名法调用 `share/list` 取 `dlink` 直连播放（免转存，`baidu-fty-direct`）；签名接口被风控/未命中时如实提示失败，并明确建议改用同线路的「百度原画」（会先转存到你的网盘再播），不会偷偷冒充免转存。左侧导航新增一级入口「网盘」：支持百度 / 夸克 / UC / UC TV 一键登录（官方页面扫码，凭据自动保存），启动时自动把已保存的 Cookie 重新落盘，修复「重启或清理临时目录后网盘站点有详情但 0 集 / 播不了」。
+
+**2. mpv 弹幕改为整集 ASS 字幕轨，横向滚动分轨不叠字**
+
+原来用 `show-text` 把 6 条弹幕上下堆叠在左上角。现在按整集生成标准 ASS 字幕（`\move` 从右往左、按轨道分行避开标题栏、同轨防追尾），由 libass 直接合成在画面上，暂停/拖动与时间轴自动对齐。弹幕面板的字号 / 透明度 / 区域 / 速度全部实时联动；生成加 200ms 防抖，后端串行重挂载且只清理 120 秒前的临时字幕，修复拖动设置时字幕轨丢失。
+
+**3. 修复 4K 片源片头一卡一卡（mpv 渲染参数调优）**
+
+逐项消融实测后调轻渲染管线：去色带 `deband` 迭代 4→1、降采样改 `bilinear`、关闭 `linear-downscaling` 等（本机核显 4K 3840×1608 原先 22 秒 325 次晚帧丢帧 → 0 次），保留放大 lanczos 锐度。
+
+**4. 修复进度条不随拖动同步（内置与 mpv 双内核）**
+
+mpv 进度推送改为常驻循环、按字段变化广播（暂停中拖动也立刻回传新位置）；忽略 seek 过程中的 `time-pos=null`；前端拖动加指针捕获、松手取消防抖中的快速 seek，等待目标位置的兜底计时改为从松手起固定 5 秒；内置内核补听 `seeking`/`seeked`/`emptied`，拖动后立即回报新位置。
+
+**5. 修复切换下一集后「时长不动」/ 位置串集**
+
+切集时清空上一集遗留的续播目标、拖动状态和旧时长，新一集从头起播并正常刷新总时长；mpv 事件订阅遇到积压（Lagged）不再永久退出；续播只发一次并做被动监控（最长 12 秒），不再每 500ms 盲发最多 12 次；旧文件迟到的 `end-file` 不再把新一集误标成暂停。
+
+**6. 修复最小化后被启动兜底逻辑拉回主界面**
+
+新增 `ui_ready` 握手：前端首帧就绪后停止启动期窗口纠正循环；最小化按钮改走专用命令 `window_minimize`，用户主动最小化后窗口保持最小化。
+
+**7. 播放内核切换改为「图标 + 浮层」**
+
+控制条只显示一个解码芯片图标（mpv 时高亮），点开浮层在「mpv（默认）/ 内置」之间选择，当前项高亮，切换后接着当前进度继续并记住本片选择。
+
+**8. 全局视觉升级与页面改版**
+
+影院深色底色 + 蓝紫→青蓝强调渐变；侧边栏、标题栏（去掉冗余品牌字）、关于页改版；详情页「播放源 / 选集」不再挤在一起；搜索按「当前订阅」作用域且记住用户手动选择；新增播放器深色重设计样式。
+
+**9. 历史续播与网盘源适配修复**
+
+历史记录同时保存线路名（TVBox `vod_play_from`）与请求头，网盘 JAR 源续播 / 换集不再因缺 flag 或 Cookie 变 0 条地址；续播等文件真正 loaded 再定位，避免超时重复 seek；修复内置解码失败回退 mpv 时丢进度。
+
+**10. 检查更新展示「本次更新内容」**
+
+关于页「检查更新」在版本比对之外显示当前版本的更新要点（内置常量，离线/限流也可看）；README 更新日志与下载区同步到 v0.2.0。
+
+> 同期改进：Rust 库单元测试 229 项通过（0 失败）；Guard 壳与 JVM 运行时继续加固（DEX 常量池修复、共享 JVM 重启、TextUtils 桩补全等）。
+
+</details>
+
+<details>
 <summary><b>v0.1.2</b> · 2026/12/21 · 6 项修复</summary>
 
 <br />
