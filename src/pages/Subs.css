@@ -440,3 +440,64 @@
   line-height: 1.4;
   color: var(--text-3);
 }
+
+/* ───────── 本地 py / js 脚本源 ───────── */
+.subs__local-src {
+  margin-bottom: var(--sp-6);
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+}
+.subs__local-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+.subs__local-actions .subs__hint {
+  margin-bottom: 0;
+}
+.subs__local-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: var(--sp-3);
+}
+.subs__local-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-soft);
+}
+.subs__local-kind {
+  flex: none;
+  width: 2.4rem;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 0.2rem 0;
+  border-radius: 0.35rem;
+  background: var(--accent-soft, rgba(90, 140, 255, 0.16));
+  color: var(--text);
+}
+.subs__local-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.subs__local-name {
+  font-size: 0.92rem;
+  color: var(--text);
+  font-weight: 600;
+}
+.subs__local-path {
+  font-size: 0.78rem;
+}

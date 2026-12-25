@@ -483,12 +483,14 @@ export const searchAggregate = (
   quick = false,
   allSubs = false,
   subId?: string,
+  queryId?: string,
 ) =>
   call<AggPage>('search_aggregate', {
     keyword,
     quick,
     allSubs,
     subId: subId ?? null,
+    queryId: queryId ?? '',
   })
 
 /**
@@ -500,6 +502,8 @@ export const searchAggregate = (
  */
 export const onSearchPartial = (
   cb: (g: {
+    /** 发起这次搜索时带上来的请求标识（用于丢弃已过期搜索的迟到推送） */
+    queryId?: string
     siteKey: string
     siteName: string
     items: Item[]
@@ -638,6 +642,39 @@ export const pickLocalFiles = () => call<LocalMedia[]>('pick_local_files')
 
 /** 弹系统文件对话框选择**直播源文件**（m3u / m3u8 / txt），返回选中的本地路径（取消返回空串） */
 export const pickLiveFile = () => call<string>('pick_live_file')
+
+// ───────────────────────── 本地 py / js 脚本源 ─────────────────────────
+
+export interface LocalScriptSource {
+  key: string
+  name: string
+  kind: 'py' | 'js'
+  /** 脚本绝对路径 */
+  path: string
+  enabled: boolean
+}
+
+export interface LocalSourceImport {
+  added: number
+  skipped: number
+  warnings: string[]
+}
+
+/** 弹系统文件对话框，多选本地 py/js 脚本（.py / .js / .mjs），返回路径列表 */
+export const pickLocalSourceFiles = () => call<string[]>('pick_local_source_files')
+
+/** 弹系统目录选择框，返回选中目录（取消返回空串） */
+export const pickLocalSourceDir = () => call<string>('pick_local_source_dir')
+
+/** 导入本地脚本源：可传文件路径或文件夹路径（文件夹会递归扫描 .py/.js） */
+export const importLocalSources = (paths: string[]) =>
+  call<LocalSourceImport>('import_local_sources', { paths })
+
+/** 已导入的本地脚本源列表 */
+export const listLocalSources = () => call<LocalScriptSource[]>('list_local_sources')
+
+/** 删除一个本地脚本源（只移除登记，不删磁盘文件） */
+export const removeLocalSource = (key: string) => call<void>('remove_local_source', { key })
 
 /** 弹系统目录选择框，扫描其中的媒体文件（不递归） */
 export const pickLocalDir = () => call<LocalMedia[]>('pick_local_dir')

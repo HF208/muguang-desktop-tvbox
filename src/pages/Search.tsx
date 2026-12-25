@@ -67,6 +67,13 @@ interface SearchCache {
   picked: Picked
   scopeSub: string
   subs: Subscription[]
+  /**
+   * 生成这份缓存时后端的「当前订阅」。
+   *
+   * 用户切了当前订阅之后不能再拿这份缓存显示：它的 scopeSub 还是旧订阅，
+   * 站点/结果也全是旧订阅的。挂载时拿它和新的当前订阅比对，不一致就作废重搜。
+   */
+  activeAtCache: string
 }
 let CACHE: SearchCache | null = null
 
@@ -116,6 +123,15 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
   const [scopeSub, setScopeSub] = useState(hit ? cached.scopeSub : '')
   /** subs 的 ref 镜像：run() 写缓存时要用最新列表（state 在异步闭包里可能是旧值） */
   const subsRef = useRef<Subscription[]>([])
+  /**
+   * 每次 run() 自增的序号 + 本次搜索的请求标识。
+   *
+   * 快速点击订阅作用域（或重搜）时可能有两次聚合同时在跑：
+   * - 旧请求迟到的 `search://partial` 推送会混进新请求的结果 → 用 queryId 丢弃；
+   * - 旧请求的最终返回值也不能覆盖新请求 → 用 seq 丢弃。
+   */
+  const runSeqRef = useRef(0)
+  const activeQueryIdRef = useRef('')
 
   /** 本次搜索已收到的流式结果数（用于判断是否已有内容可显示） */
   const partialCount = useRef(0)
@@ -133,6 +149,9 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
   // 「卡住不动、什么都没有」，其实后面还在继续搜。
   useEffect(() => {
     return onSearchPartial((g) => {
+      // 只接受「当前这次搜索」的流式推送：别的订阅/旧关键词迟到的推送一律丢弃，
+      // 否则切了订阅作用域后旧订阅的条目还会冒出来混进列表。
+      if ((g.queryId ?? '') !== activeQueryIdRef.current) return
       partialCount.current += 1
       if (g.items.length > 0) {
         // 真的有内容了 → 撤掉骨架屏，让用户先看到
@@ -173,6 +192,9 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
   const run = async (kw: string, scope = scopeSub) => {
     const k = kw.trim()
     if (!k) return
+    const seq = ++runSeqRef.current
+    const queryId = `q${seq}-${Date.now()}`
+    activeQueryIdRef.current = queryId
     setLoading(true)
     setKeyword(k)
     // 新一次搜索回到「全部」（左栏站点视图）
@@ -185,11 +207,21 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
     partialCount.current = 0
     try {
       // scope 非空 → 只搜该订阅；空 → 跨全部订阅
-      const r = await searchAggregate(k, false, !scope, scope || undefined)
+      const r = await searchAggregate(k, false, !scope, scope || undefined, queryId)
+      // 这次搜索已经被更新的搜索取代（用户很快又点了别的订阅）→ 直接丢掉旧结果
+      if (seq !== runSeqRef.current) return
       setGroups(r.groups)
       // `merged` 不是失败（已并入另一组豆瓣），过滤掉避免刷屏
       setFailed(r.failed.filter((f) => f.status !== 'merged'))
       setElapsed(r.elapsedMs)
+      // 记下「这份缓存属于哪个当前订阅」：之后切订阅再进来能据此发现缓存过期
+      let activeAtCache = ''
+      try {
+        activeAtCache = await activeSubscription()
+      } catch {
+        /* 取不到就不记，下次进来视为过期重新搜索 */
+      }
+      if (seq !== runSeqRef.current) return
       // 写回缓存：从详情页返回时原样恢复，不再重搜
       CACHE = {
         keyword: k,
@@ -200,13 +232,15 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
         picked: 'all',
         scopeSub: scope,
         subs: CACHE?.subs?.length ? CACHE.subs : subsRef.current,
+        activeAtCache,
       }
     } catch (e) {
+      if (seq !== runSeqRef.current) return
       toast(errText(e), 'error')
       setGroups([])
       setFailed([])
     } finally {
-      setLoading(false)
+      if (seq === runSeqRef.current) setLoading(false)
     }
   }
 
@@ -226,17 +260,40 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
   useEffect(() => {
     let alive = true
     void (async () => {
-      // 命中缓存 → 现场已完整恢复，什么都不用做（也**不重新搜索**）
-      if (hit) return
       const kw = initialKeyword.trim()
       let scope = ''
+      let act = ''
       try {
-        const [list, act] = await Promise.all([listSubscriptions(), activeSubscription()])
+        const [list, activeNow] = await Promise.all([listSubscriptions(), activeSubscription()])
         if (!alive) return
+        act = activeNow
         // 列表过滤掉被停用的，但作用域判断仍按后端「当前订阅」的 id 来。
         const usable = list.filter((s) => s.enabled !== false)
         subsRef.current = usable
         setSubs(usable)
+        /**
+         * ## 缓存只在「当前订阅没变」时才能直接用
+         *
+         * 用户反馈：切到下一个订阅再搜索，页面还停在上一个订阅的结果里，
+         * 不会重新搜新订阅的站点。
+         *
+         * 根因：命中缓存时这里直接 return，而缓存里的 scopeSub / groups
+         * 属于**切订阅之前**的当前订阅。切订阅后 SearchPage 是重新挂载的，
+         * keyword 一样 → hit 为真 → 旧结果原样端出来，聚合一次都没再发。
+         * 甚至点「重搜」也还是拿旧 scopeSub 去搜（日志实证：当前订阅已切成
+         * 嗷呜后仍在用潇洒的站点搜索，全报「未知源」）。
+         *
+         * 所以：当前订阅与缓存记录的不一致 → 作废缓存，按新的当前订阅重搜。
+         */
+        if (hit && cached && cached.activeAtCache === act) return
+        if (hit) {
+          CACHE = null
+          // 先把旧订阅的结果清掉，避免重搜期间页面上还挂着上一个订阅的条目
+          setGroups([])
+          setFailed([])
+          setElapsed(0)
+          setPicked('all')
+        }
         // ## 作用域：永远跟随「当前订阅」
         //
         // 2026-12-23 用户反馈：搜索结果页没按当前订阅走、也没记住当前订阅。

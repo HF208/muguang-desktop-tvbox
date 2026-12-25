@@ -259,7 +259,10 @@ async fn cleanup_runtimes_after_switch(state: &Arc<AppState>, app: &AppHandle, w
     let keep: Vec<crate::model::SourceSpec> = merged
         .sites
         .iter()
-        .filter(|s| s.origin == act)
+        // 本地 py/js 脚本源不属于任何订阅，但始终可用：切换订阅时不能被清掉
+        .filter(|s| {
+            s.origin == act || s.origin == crate::config::store::LOCAL_SOURCE_ORIGIN
+        })
         .cloned()
         .collect();
     let keep_keys: Vec<String> = keep.iter().map(|s| s.key.clone()).collect();
@@ -3317,6 +3320,286 @@ pub async fn pick_local_dir() -> Result<Vec<crate::localmedia::LocalMedia>> {
     }
 }
 
+// ───────────────────── 本地 py / js 脚本源（用户导入的爬虫脚本） ─────────────────────
+
+/// 弹系统文件对话框多选本地 py / js 脚本文件（`.py` / `.js` / `.mjs`），返回路径列表。
+#[tauri::command]
+pub async fn pick_local_source_files() -> Result<Vec<String>> {
+    #[cfg(target_os = "windows")]
+    {
+        windows_pick_source_files()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err(Error::Unsupported("当前平台暂不支持文件选择".into()))
+    }
+}
+
+/// 弹系统目录选择框，返回选中的目录（取消返回空串）。
+#[tauri::command]
+pub async fn pick_local_source_dir() -> Result<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows_pick_dir()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err(Error::Unsupported("当前平台暂不支持目录选择".into()))
+    }
+}
+
+/// 本地源导入结果（前端提示用）。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSourceImport {
+    pub added: u32,
+    pub skipped: u32,
+    pub warnings: Vec<String>,
+}
+
+/// 导入本地 py / js 脚本：传文件路径或文件夹路径都行。
+/// - 文件：扩展名必须是 `.py` / `.js` / `.mjs`
+/// - 文件夹：递归扫描其中所有 `.py` / `.js` / `.mjs`（跳过 __pycache__、node_modules 等目录）
+///
+/// 每个脚本都会成为一个独立点播站点（来源标记 `__local__`），并立即注册进运行池。
+#[tauri::command]
+pub async fn import_local_sources(
+    state: State<'_, Arc<AppState>>,
+    paths: Vec<String>,
+) -> Result<LocalSourceImport> {
+    fn is_script(p: &std::path::Path) -> bool {
+        p.extension()
+            .and_then(|s| s.to_str())
+            .map(|s| matches!(s.to_ascii_lowercase().as_str(), "py" | "js" | "mjs"))
+            .unwrap_or(false)
+    }
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if p.is_dir() {
+                // 明显不是源脚本容器的目录跳过
+                if matches!(name.as_str(), "__pycache__" | ".git" | "node_modules" | ".venv" | "venv") {
+                    continue;
+                }
+                walk(&p, out, depth + 1);
+            } else if p.is_file() && is_script(&p) {
+                out.push(p);
+            }
+        }
+    }
+
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    for raw in &paths {
+        let p = std::path::PathBuf::from(raw.trim());
+        if raw.trim().is_empty() {
+            continue;
+        }
+        if p.is_dir() {
+            let before = files.len();
+            walk(&p, &mut files, 0);
+            if files.len() == before {
+                warnings.push(format!("文件夹里没有找到 .py / .js 脚本：{}", p.display()));
+            }
+        } else if p.is_file() {
+            if is_script(&p) {
+                files.push(p);
+            } else {
+                warnings.push(format!(
+                    "跳过不支持的文件：{}（只支持 .py / .js）",
+                    p.file_name().and_then(|s| s.to_str()).unwrap_or(raw)
+                ));
+            }
+        } else {
+            warnings.push(format!("路径不存在：{}", p.display()));
+        }
+    }
+
+    let mut added = 0u32;
+    let mut skipped = 0u32;
+    // 导入前已知的路径（用于区分新增 vs 重复）
+    let before_paths: std::collections::HashSet<String> = state
+        .config
+        .list_local_sources()
+        .await
+        .into_iter()
+        .map(|s| s.path.to_ascii_lowercase())
+        .collect();
+    for f in &files {
+        let s = f.to_string_lossy().to_string();
+        match state.config.add_local_source_file(&s).await {
+            Ok(src) => {
+                if before_paths.contains(&src.path.to_ascii_lowercase()) {
+                    skipped += 1;
+                } else {
+                    added += 1;
+                }
+            }
+            Err(e) => warnings.push(format!("{}：{e}", f.display())),
+        }
+    }
+
+    // 把本地源注册进运行池（与合并站点保持一致）
+    let merged = state.config.merged().await;
+    for s in merged
+        .sites
+        .iter()
+        .filter(|s| s.origin == crate::config::store::LOCAL_SOURCE_ORIGIN)
+    {
+        state.pool.register(s.clone()).await;
+    }
+    if added > 0 || skipped > 0 {
+        let _ = state.logger.info(
+            "config",
+            &format!("本地脚本源导入：新增 {added} 个，已存在 {skipped} 个，扫描 {count} 个文件", count = files.len()),
+        );
+    }
+    Ok(LocalSourceImport { added, skipped, warnings })
+}
+
+/// 列出已导入的本地 py / js 脚本源。
+#[tauri::command]
+pub async fn list_local_sources(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<crate::config::store::LocalSource>> {
+    Ok(state.config.list_local_sources().await)
+}
+
+/// 删除一个本地脚本源（只移除登记，不动磁盘上的脚本文件）。
+#[tauri::command]
+pub async fn remove_local_source(
+    state: State<'_, Arc<AppState>>,
+    key: String,
+) -> Result<()> {
+    state.config.remove_local_source(&key).await?;
+    // 清理已不在本地源列表里的旧池条目（保留订阅站点与内置源）
+    let locals: std::collections::HashSet<String> = state
+        .config
+        .list_local_sources()
+        .await
+        .into_iter()
+        .map(|s| s.key)
+        .collect();
+    let merged = state.config.merged().await;
+    let active = state.config.active_id().await;
+    let keep_keys: Vec<String> = merged
+        .sites
+        .iter()
+        .filter(|s| {
+            s.origin == active
+                || s.origin == crate::config::store::LOCAL_SOURCE_ORIGIN
+                    && locals.iter().any(|k| k == &s.key || s.key.starts_with(&format!("{k}_")))
+        })
+        .map(|s| s.key.clone())
+        .collect();
+    let _ = state.pool.kill_runtimes_except(&keep_keys).await;
+    Ok(())
+}
+
+/// 用 Win32 `GetOpenFileNameW` 多选 py/js 脚本文件，返回完整路径列表（取消返回空）。
+#[cfg(target_os = "windows")]
+fn windows_pick_source_files() -> Result<Vec<String>> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    #[repr(C)]
+    struct OpenFileNameW {
+        l_struct_size: u32,
+        hwnd_owner: isize,
+        h_instance: isize,
+        lpstr_filter: *const u16,
+        lpstr_custom_filter: *const u16,
+        n_max_cust_filter: u32,
+        n_filter_index: u32,
+        lpstr_file: *mut u16,
+        n_max_file: u32,
+        lpstr_file_title: *const u16,
+        n_max_file_title: u32,
+        lpstr_initial_dir: *const u16,
+        lpstr_title: *const u16,
+        flags: u32,
+        n_file_offset: u16,
+        n_file_extension: u16,
+        lpstr_def_ext: *const u16,
+        lpstr_cust_data: *const u16,
+        lpfn_hook: isize,
+        lp_template_name: *const u16,
+        pv_reserved: *mut u8,
+        dw_reserved: u32,
+        flags_ex: u32,
+    }
+
+    #[link(name = "comdlg32")]
+    extern "system" {
+        fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> i32;
+    }
+
+    let to_wide = |s: &str| -> Vec<u16> { OsString::from(s).encode_wide().chain(Some(0)).collect() };
+
+    let filter: Vec<u16> = to_wide(
+        "脚本源文件\0*.py;*.js;*.mjs\0Python 脚本 (*.py)\0*.py\0JavaScript 脚本 (*.js;*.mjs)\0*.js;*.mjs\0所有文件\0*.*\0",
+    );
+    let mut buf = vec![0u16; 65536];
+    let title_wide = to_wide("选择本地脚本源（可多选）");
+    let mut ofn = OpenFileNameW {
+        l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+        hwnd_owner: 0,
+        h_instance: 0,
+        lpstr_filter: filter.as_ptr(),
+        lpstr_custom_filter: std::ptr::null(),
+        n_max_cust_filter: 0,
+        n_filter_index: 1,
+        lpstr_file: buf.as_mut_ptr(),
+        n_max_file: buf.len() as u32,
+        lpstr_file_title: std::ptr::null(),
+        n_max_file_title: 0,
+        lpstr_initial_dir: std::ptr::null(),
+        lpstr_title: title_wide.as_ptr(),
+        // OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER
+        flags: 0x0000_1000 | 0x0000_0800 | 0x0000_0200 | 0x0008_0000,
+        n_file_offset: 0,
+        n_file_extension: 0,
+        lpstr_def_ext: std::ptr::null(),
+        lpstr_cust_data: std::ptr::null(),
+        lpfn_hook: 0,
+        lp_template_name: std::ptr::null(),
+        pv_reserved: std::ptr::null_mut(),
+        dw_reserved: 0,
+        flags_ex: 0,
+    };
+    let ok = unsafe { GetOpenFileNameW(&mut ofn) };
+    if ok == 0 {
+        return Ok(Vec::new());
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut start = 0usize;
+    for i in 0..buf.len() {
+        if buf[i] == 0 {
+            if i == start {
+                break;
+            }
+            let seg = OsString::from_wide(&buf[start..i]);
+            parts.push(seg.to_string_lossy().to_string());
+            start = i + 1;
+        }
+    }
+    if parts.is_empty() {
+        return Ok(Vec::new());
+    }
+    if parts.len() == 1 {
+        return Ok(parts);
+    }
+    let dir = parts[0].clone();
+    Ok(parts[1..].iter().map(|f| format!("{dir}\\{f}")).collect())
+}
+
 /// 用 Win32 `GetOpenFileNameW` 多选文件。
 #[cfg(target_os = "windows")]
 fn windows_pick_files() -> Result<Vec<String>> {
@@ -3710,6 +3993,11 @@ pub async fn search_aggregate(
     // 搜索页做「一订阅对应一聚合」时用它 —— 用户选了哪个订阅，
     // 就只在那个订阅的站点里聚合，结果不会和别的订阅混在一起。
     sub_id: Option<String>,
+    // 本次搜索的客户端请求标识，原样带回每一条 `search://partial` 推送。
+    // 用户在搜索页快速切换订阅作用域时，旧请求仍在后台跑，它迟到的流式结果
+    // 会混进新作用域的结果列表里（表现为「切了订阅还显示旧订阅的条目」）。
+    // 前端按这个 id 丢弃不属于当前这次搜索的推送；旧客户端不传时为空串，行为不变。
+    query_id: Option<String>,
 ) -> Result<AggPage> {
     if keyword.trim().is_empty() {
         return Err(Error::BadParams("搜索词不能为空".into()));
@@ -3751,7 +4039,14 @@ pub async fn search_aggregate(
     let scope_label: String;
     let scoped: Vec<_> = if let Some(sid) = sub_id.filter(|s| !s.trim().is_empty()) {
         scope_label = sid.clone();
-        merged.sites.iter().filter(|s| s.origin == sid).collect()
+        // 本地 py/js 脚本源不属于任何订阅，但搜某个订阅时也应一并包含（始终可用）
+        merged
+            .sites
+            .iter()
+            .filter(|s| {
+                s.origin == sid || s.origin == crate::config::store::LOCAL_SOURCE_ORIGIN
+            })
+            .collect()
     } else if want_all || active.is_empty() {
         scope_label = "全部".to_string();
         merged.sites.iter().collect()
@@ -3760,7 +4055,9 @@ pub async fn search_aggregate(
         merged
             .sites
             .iter()
-            .filter(|s| s.origin == active)
+            .filter(|s| {
+                s.origin == active || s.origin == crate::config::store::LOCAL_SOURCE_ORIGIN
+            })
             .collect()
     };
 
@@ -3804,8 +4101,10 @@ pub async fn search_aggregate(
     // 才能看到第一条结果 —— 这就是「搜索太慢」的根源。
     // 现在快的（通常 1~3 秒）先到先显示，慢源后续补齐。
     let app_handle = app.clone();
+    let query_id = query_id.unwrap_or_default();
     let on_result = move |r: &crate::aggregate::SourceResult| {
         let payload = serde_json::json!({
+            "queryId": query_id,
             "siteKey": r.site_key,
             "siteName": r.site_name,
             "items": r.items,

@@ -23,6 +23,14 @@ import type { LiveProbeReport } from '../lib/types'
 import { errText } from '../lib/types'
 import { probeSubLives } from '../lib/ipc'
 import { emitApp } from '../lib/appEvents'
+import {
+  importLocalSources,
+  listLocalSources,
+  pickLocalSourceDir,
+  pickLocalSourceFiles,
+  removeLocalSource,
+  type LocalScriptSource,
+} from '../lib/ipc'
 import './Subs.css'
 
 interface SubsProps {
@@ -84,6 +92,10 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
    */
   const [probingId, setProbingId] = useState('')
   const [probeResult, setProbeResult] = useState<LiveProbeReport | null>(null)
+  /** 已导入的本地 py / js 脚本源（独立于订阅的本地站点） */
+  const [localSources, setLocalSources] = useState<LocalScriptSource[]>([])
+  /** 本地源导入中（避免重复点击） */
+  const [localBusy, setLocalBusy] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -98,6 +110,11 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
       } catch {
         /* 忽略 */
       }
+      try {
+        setLocalSources(await listLocalSources())
+      } catch {
+        /* 忽略：本地源列表失败不影响订阅管理 */
+      }
     } catch (e) {
       toast(errText(e), 'error')
     } finally {
@@ -109,6 +126,61 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  /** 导入本地脚本：paths 可以是文件路径（多选）或单个文件夹路径 */
+  const doImportLocal = async (paths: string[]) => {
+    if (!paths.length || localBusy) return
+    setLocalBusy(true)
+    try {
+      const r = await importLocalSources(paths)
+      const bits: string[] = []
+      if (r.added > 0) bits.push(`新增 ${r.added} 个脚本源`)
+      if (r.skipped > 0) bits.push(`${r.skipped} 个已存在`)
+      toast(
+        bits.length ? `本地源导入完成：${bits.join('，')}` : '没有导入新的本地源',
+        r.added > 0 ? 'ok' : 'info',
+      )
+      if (r.warnings.length > 0) {
+        // 最多提示前两条，避免刷屏
+        toast(r.warnings.slice(0, 2).join('；'), 'error')
+      }
+      setLocalSources(await listLocalSources())
+    } catch (e) {
+      toast(errText(e), 'error')
+    } finally {
+      setLocalBusy(false)
+    }
+  }
+
+  const onPickLocalFiles = async () => {
+    if (localBusy) return
+    try {
+      const files = await pickLocalSourceFiles()
+      if (files.length > 0) await doImportLocal(files)
+    } catch (e) {
+      toast(errText(e), 'error')
+    }
+  }
+
+  const onPickLocalDir = async () => {
+    if (localBusy) return
+    try {
+      const dir = await pickLocalSourceDir()
+      if (dir) await doImportLocal([dir])
+    } catch (e) {
+      toast(errText(e), 'error')
+    }
+  }
+
+  const onRemoveLocal = async (key: string, name: string) => {
+    try {
+      await removeLocalSource(key)
+      setLocalSources(await listLocalSources())
+      toast(`已移除本地源「${name}」（磁盘上的脚本文件保留）`, 'ok')
+    } catch (e) {
+      toast(errText(e), 'error')
+    }
+  }
 
   /**
    * 判定一个订阅属于哪一类。
@@ -408,6 +480,73 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
               {adding ? '添加中…' : '添加并刷新'}
             </Focusable>
           </div>
+        </section>
+
+        {/* ── 本地 py / js 脚本源 ──
+            用户在磁盘上的 TVBox 爬虫脚本（.py / .js），可以一次选一堆文件，
+            也可以直接选一个文件夹（递归扫描里面的 .py / .js）。
+            每个脚本会变成点播页里的一个独立站点，与订阅无关、切换订阅也保留。 */}
+        <section className="subs__local-src">
+          <h2 className="subs__section-title">
+            本地脚本源（.py / .js）
+            {localSources.length > 0 ? ` · ${localSources.length}` : ''}
+          </h2>
+          <p className="subs__hint u-muted">
+            导入本机的 TVBox 爬虫脚本（Python 或 JavaScript 两种格式）。导入后它们会出现在
+            「点播 → 切换站点」的站点列表里，像订阅站点一样浏览、搜索与播放；切换订阅不会丢掉。
+          </p>
+          <div className="subs__local-actions">
+            <Focusable
+              id="subs-local-dir"
+              group="local-src"
+              className="btn btn--primary"
+              disabled={localBusy}
+              onActivate={() => void onPickLocalDir()}
+              ariaLabel="导入脚本文件夹"
+            >
+              {localBusy ? '导入中…' : '选择文件夹导入'}
+            </Focusable>
+            <Focusable
+              id="subs-local-files"
+              group="local-src"
+              className="btn btn--primary"
+              disabled={localBusy}
+              onActivate={() => void onPickLocalFiles()}
+              ariaLabel="导入单个或多个脚本文件"
+            >
+              {localBusy ? '导入中…' : '选择脚本文件（可多选）'}
+            </Focusable>
+            <span className="subs__hint u-dim">支持 .py / .js / .mjs</span>
+          </div>
+          {localSources.length > 0 ? (
+            <div className="subs__local-list">
+              {localSources.map((s) => (
+                <div key={s.key} className="subs__local-item">
+                  <span className="subs__local-kind">{s.kind === 'py' ? 'PY' : 'JS'}</span>
+                  <div className="subs__local-info">
+                    <span className="subs__local-name u-ellipsis" title={s.name}>
+                      {s.name}
+                    </span>
+                    <span className="subs__local-path u-dim u-ellipsis" title={s.path}>
+                      {s.path}
+                    </span>
+                  </div>
+                  <Focusable
+                    id={`subs-local-remove-${s.key}`}
+                    group="local-src"
+                    className="btn btn--ghost btn--sm"
+                    onActivate={() => void onRemoveLocal(s.key, s.name)}
+                    ariaLabel={`移除 ${s.name}`}
+                  >
+                    <IconTrash size={14} />
+                    移除
+                  </Focusable>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="subs__hint u-dim">还没有导入本地脚本源。</p>
+          )}
         </section>
 
         <section className="subs__list-wrap">

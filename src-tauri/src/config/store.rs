@@ -70,6 +70,36 @@ pub struct SubsIndex {
     pub active: String,
 }
 
+/// 本地脚本源（用户从磁盘导入的 TVBox `.py` / `.js` 爬虫脚本）。
+///
+/// 不属于任何订阅：和「独立直播源」一样单独存一个文件
+/// （`local_sources.json`），切换/删除订阅都不影响它们。
+///
+/// 每个脚本变成一个独立的点播站点（`SourceSpec.kind` 为 `py` / `js`，
+/// `api` 直接是磁盘绝对路径 —— Python/Node 宿主都支持本地路径加载）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSource {
+    /// 站点 key（合并视图里唯一，形如 `local_xxx`）
+    pub key: String,
+    /// 显示名（默认取文件名去扩展名）
+    pub name: String,
+    /// `py` 或 `js`
+    pub kind: String,
+    /// 脚本文件的绝对路径
+    pub path: String,
+    #[serde(default = "yes_local")]
+    pub enabled: bool,
+}
+
+fn yes_local() -> bool {
+    true
+}
+
+/// 本地源在合并站点列表里的 `origin` 标记：点播页站点列表/搜索作用域
+/// 靠它识别「当前订阅之外、但始终可用的本地源」。
+pub const LOCAL_SOURCE_ORIGIN: &str = "__local__";
+
 pub struct ConfigStore {
     root: PathBuf,
     index: RwLock<SubsIndex>,
@@ -85,6 +115,8 @@ pub struct ConfigStore {
     /// 单独存一个文件（`lives.json`），这样即使影视订阅全部删掉，
     /// 直播源也不会跟着消失。
     lives: RwLock<Vec<LiveSource>>,
+    /// 用户从磁盘导入的本地 py / js 脚本源（`local_sources.json`）。
+    local_sources: RwLock<Vec<LocalSource>>,
     /// 解析后的最新配置（内存缓存，UI 直接读）
     merged: RwLock<Merged>,
     /// 用户偏好（持久化到 `prefs.json`）。
@@ -191,6 +223,10 @@ impl ConfigStore {
             Err(_) => Vec::new(),
         };
 
+        // 本地 py/js 脚本源（用户导入的磁盘脚本）。缺失/损坏都按空处理。
+        let local_sources: Vec<LocalSource> = read_json_no_bom(&root.join("local_sources.json"))
+            .unwrap_or_default();
+
         // 用户偏好（哔哩 Cookie 等）。读不出来就用默认值 —— 偏好丢失
         // 不该挡住启动，用户重新填一次即可。
         let prefs = match std::fs::read_to_string(root.join("prefs.json")) {
@@ -212,6 +248,7 @@ impl ConfigStore {
             index: RwLock::new(index),
             logger: RwLock::new(None),
             lives: RwLock::new(lives),
+            local_sources: RwLock::new(local_sources),
             merged: RwLock::new(Merged::default()),
             prefs: RwLock::new(prefs),
         });
@@ -729,6 +766,54 @@ impl ConfigStore {
             .filter_map(|id| live_map.remove(&id))
             .collect();
 
+        // ## 本地 py / js 脚本源并入点播站点
+        //
+        // 来源是 `local_sources.json`（用户在订阅页导入的 .py / .js 文件）。
+        // 它们不属于任何订阅，但点播页要一直能选到：`origin` 统一记成
+        // LOCAL_SOURCE_ORIGIN，前端在「当前订阅站点」之外额外并入这些站点。
+        // 合并键与订阅站点冲突时（同名 key）给本地源让位：跳过重名的订阅
+        // 以外的做法不直观，这里直接给本地 key 加后缀保证唯一。
+        {
+            let locals = self.local_sources.read().await.clone();
+            let mut used: std::collections::HashSet<String> =
+                sites_vec.iter().map(|s| s.key.clone()).collect();
+            for (i, l) in locals.iter().enumerate() {
+                if !l.enabled || l.path.trim().is_empty() {
+                    continue;
+                }
+                let mut key = l.key.clone();
+                let mut n = 2usize;
+                while used.contains(&key) {
+                    key = format!("{}_{n}", l.key);
+                    n += 1;
+                }
+                used.insert(key.clone());
+                let kind = if l.kind.eq_ignore_ascii_case("py") {
+                    crate::model::RuntimeKind::Py
+                } else {
+                    crate::model::RuntimeKind::Js
+                };
+                sites_vec.push(SourceSpec {
+                    key,
+                    name: if l.name.trim().is_empty() {
+                        l.path.clone()
+                    } else {
+                        l.name.clone()
+                    },
+                    kind,
+                    api: l.path.clone(),
+                    ext: String::new(),
+                    env: None,
+                    jar: String::new(),
+                    searchable: true,
+                    quick_search: false,
+                    origin: LOCAL_SOURCE_ORIGIN.to_string(),
+                    order: (500_000 + i) as u32,
+                    player_type: None,
+                });
+            }
+        }
+
         // ## 独立直播源并入
         //
         // 直播源的频道 id 必须带上源前缀，否则「十份 IPTV 源里都有 CCTV-1」
@@ -808,6 +893,104 @@ impl ConfigStore {
 
     pub async fn list_live_sources(&self) -> Vec<LiveSource> {
         self.lives.read().await.clone()
+    }
+
+    // ───────────────────── 本地 py / js 脚本源 ─────────────────────
+
+    pub async fn list_local_sources(&self) -> Vec<LocalSource> {
+        self.local_sources.read().await.clone()
+    }
+
+    async fn persist_local_sources(&self, list: &[LocalSource]) -> Result<()> {
+        let text = serde_json::to_string_pretty(list)?;
+        let path = self.root.join("local_sources.json");
+        let tmp = self.root.join("local_sources.json.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+
+    /// 导入一个本地脚本文件（`.py` / `.js` / `.mjs`），返回新建的条目。
+    ///
+    /// 同一路径重复导入时直接复用已有条目（幂等），不同文件同名时
+    /// key 自动加 `_2`、`_3`… 后缀保证唯一。
+    pub async fn add_local_source_file(&self, path: &str) -> Result<LocalSource> {
+        let p = std::path::Path::new(path);
+        let ext = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let kind = match ext.as_str() {
+            "py" => "py",
+            "js" | "mjs" => "js",
+            _ => {
+                return Err(Error::BadParams(format!(
+                    "不支持的文件类型：{}（只支持 .py / .js）",
+                    p.file_name().and_then(|s| s.to_str()).unwrap_or(path)
+                )))
+            }
+        };
+        if !p.is_file() {
+            return Err(Error::NotFound(format!("脚本文件不存在：{path}")));
+        }
+        let abs = std::fs::canonicalize(p)
+            .map(|x| x.to_string_lossy().to_string())
+            // canonicalize 在 Windows 上会加 \\?\ 前缀，转回普通路径
+            .map(|s| s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
+            .unwrap_or_else(|_| path.trim().to_string());
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("local")
+            .trim()
+            .to_string();
+        let mut list = self.local_sources.write().await;
+        if let Some(existing) = list
+            .iter()
+            .find(|s| s.path.eq_ignore_ascii_case(&abs))
+            .cloned()
+        {
+            return Ok(existing);
+        }
+        let base_key: String = format!(
+            "local_{}",
+            stem.chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect::<String>()
+        );
+        let mut key = base_key.clone();
+        let mut n = 2usize;
+        while list.iter().any(|s| s.key == key) {
+            key = format!("{base_key}_{n}");
+            n += 1;
+        }
+        let src = LocalSource {
+            key,
+            name: stem,
+            kind: kind.to_string(),
+            path: abs,
+            enabled: true,
+        };
+        list.push(src.clone());
+        let out = src.clone();
+        self.persist_local_sources(&list).await?;
+        drop(list);
+        self.reload_merged().await?;
+        Ok(out)
+    }
+
+    pub async fn remove_local_source(&self, key: &str) -> Result<()> {
+        let mut list = self.local_sources.write().await;
+        let before = list.len();
+        list.retain(|s| s.key != key);
+        if list.len() == before {
+            return Err(Error::NotFound(format!("本地源 {key}")));
+        }
+        self.persist_local_sources(&list).await?;
+        drop(list);
+        self.reload_merged().await?;
+        Ok(())
     }
 
     /// 登记一个直播源（仅登记，解析由上层触发）。

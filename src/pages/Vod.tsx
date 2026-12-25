@@ -44,6 +44,7 @@ import type { SiteCategory } from '../lib/ipc'
 import type { Item, Site, Subscription } from '../lib/types'
 import { errText } from '../lib/types'
 import { emitApp } from '../lib/appEvents'
+import { directChildOf, groupCategories, groupHasCategory } from '../lib/vodCategories'
 import { useSpatialNav } from '../hooks/useSpatialNav'
 import {
   lastSiteOf,
@@ -105,6 +106,11 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
   /** 当前站点的分类（第一个通常是「最近更新」） */
   const [cats, setCats] = useState<SiteCategory[]>([])
   const [activeCat, setActiveCat] = useState('')
+  /**
+   * 当前展开的父分类分组 key（'' = 全部收起；子分类默认隐藏）。
+   * 点父分类时展开/收起它的子分类；换站点时重置。
+   */
+  const [openGroup, setOpenGroup] = useState('')
 
   const [items, setItems] = useState<Item[]>([])
   const [page, setPage] = useState(1)
@@ -314,7 +320,9 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
   const subSiteKeys = useMemo(() => {
     if (!activeId) return []
     return sites
-      .filter((s) => s.origin === activeId)
+      // 本地导入的 py/js 脚本源（origin = '__local__'）不属于任何订阅，
+      // 但始终出现在当前订阅的站点列表里（排在后面），切换订阅也能继续用。
+      .filter((s) => s.origin === activeId || s.origin === '__local__')
       .slice()
       .sort((a, b) => a.order - b.order)
       .map((s) => s.key)
@@ -346,6 +354,8 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
       setLoaded(false)
       setItems([])
       setCats([])
+      // 换站点：父分类展开状态重置（子分类默认隐藏）
+      setOpenGroup('')
       setHasHome(false)
       homeItemsRef.current = []
       setActiveCat('')
@@ -676,6 +686,51 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
   )
 
   /**
+   * 站点真实分类 → 父子两级分组（只用于展示层）。
+   *
+   * 源返回的 `class` 是扁平的一长串（电影/动作片/喜剧片/电视剧/国产剧/韩剧…）。
+   * 这里按名称归到父分类下：第一行只显示父分类，子分类默认隐藏，
+   * 点父分类后才展开它的子分类。
+   */
+  const catGroups = useMemo(() => groupCategories(cats), [cats])
+  /** 当前展开的父分组对象（找不到则 null） */
+  const openGroupObj = useMemo(
+    () => catGroups.find((g) => g.key === openGroup) ?? null,
+    [catGroups, openGroup],
+  )
+  /** 当前 activeCat 属于哪些父分组（用于父分类高亮） */
+  const activeGroupKey = useMemo(() => {
+    if (!activeCat || activeCat === HOME_CAT) return ''
+    const g = catGroups.find((grp) => groupHasCategory(grp, activeCat))
+    return g?.key ?? ''
+  }, [catGroups, activeCat])
+
+  /** 点父分类：展开/收起子分类；若父分类本身就是源的分类（如「纪录片」），同时直接切到它 */
+  const onParentClick = useCallback(
+    (g: ReturnType<typeof groupCategories>[number]) => {
+      setOpenGroup((prev) => (prev === g.key ? '' : g.key))
+      const direct = directChildOf(g)
+      if (direct && direct.id.trim() !== '') {
+        if (direct.id !== activeCat) void switchCat(direct.id, 1)
+      } else if (g.label === '其他' && g.children.length === 1) {
+        // 「其他」里只有一个分类时直接切过去
+        const only = g.children[0]
+        if (only.id.trim() !== '' && only.id !== activeCat) void switchCat(only.id, 1)
+      }
+    },
+    [activeCat, switchCat],
+  )
+
+  /** 点子分类：切换分类内容，并保持它所属父分组展开（高亮当前选中子分类） */
+  const onChildClick = useCallback(
+    (c: SiteCategory) => {
+      if (c.id.trim() === '') return
+      void switchCat(c.id, 1)
+    },
+    [switchCat],
+  )
+
+  /**
    * 跳到输入的页码。
    *
    * 只做最基本的校验（正整数），不猜上限 —— 源站到底有多少页
@@ -745,50 +800,96 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
           整栏在同为空时不渲染，不占版面。
         */}
         {hasHome || cats.length > 0 ? (
-          <div className="vod__cats">
-            {hasHome ? (
-              <Focusable
-                id="vod-cat-home"
-                group="vod-cats"
-                className={[
-                  'vod__cat',
-                  HOME_CAT === activeCat ? 'vod__cat--active' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                onActivate={() => void switchCat(HOME_CAT, 1)}
-                ariaLabel="推荐"
-                title="站点首页推荐"
-              >
-                推荐
-              </Focusable>
-            ) : null}
-            {cats.map((c) => {
-              // id 为空的分类点不动（源配置问题），置灰给出提示而不是静默无效
-              const noId = c.id.trim() === ''
-              return (
+          <div className="vod__cats-wrap">
+            {/* 第一行：推荐 + 父分类（站点真实分类按名称归组而来） */}
+            <div className="vod__cats">
+              {hasHome ? (
                 <Focusable
-                  key={`${c.id}-${c.name}`}
-                  id={`vod-cat-${c.id || c.name}`}
+                  id="vod-cat-home"
                   group="vod-cats"
                   className={[
                     'vod__cat',
-                    c.id === activeCat ? 'vod__cat--active' : '',
-                    noId ? 'vod__cat--disabled' : '',
+                    HOME_CAT === activeCat ? 'vod__cat--active' : '',
                   ]
                     .filter(Boolean)
                     .join(' ')}
-                  disabled={noId}
                   onActivate={() => {
-                    if (!noId) void switchCat(c.id, 1)
+                    setOpenGroup('')
+                    void switchCat(HOME_CAT, 1)
                   }}
-                  ariaLabel={c.name}
-                  title={noId ? `${c.name}（该源未提供分类 id，无法打开）` : c.name}
+                  ariaLabel="推荐"
+                  title="站点首页推荐"
                 >
-                  {c.name}
+                  推荐
                 </Focusable>
-              )
-            })}
+              ) : null}
+              {catGroups.map((g) => {
+                const hasKids = g.children.length > 1 || (g.children[0]?.name ?? '') !== g.label
+                const isOpen = openGroup === g.key
+                const isActiveGroup = activeGroupKey === g.key
+                return (
+                  <Focusable
+                    key={g.key}
+                    id={`vod-cat-grp-${g.key}`}
+                    group="vod-cats"
+                    className={[
+                      'vod__cat',
+                      'vod__cat--parent',
+                      isActiveGroup ? 'vod__cat--active' : '',
+                      isOpen ? 'vod__cat--open' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    onActivate={() => onParentClick(g)}
+                    ariaLabel={g.label}
+                    title={
+                      hasKids
+                        ? `${g.label}：点开查看 ${g.children.length} 个子分类`
+                        : g.label
+                    }
+                  >
+                    {g.label}
+                    {hasKids ? (
+                      <span
+                        className={`vod__cat-caret ${isOpen ? 'is-open' : ''}`}
+                        aria-hidden="true"
+                      >
+                        ▾
+                      </span>
+                    ) : null}
+                  </Focusable>
+                )
+              })}
+            </div>
+            {/* 第二行：当前父分类的子分类（默认隐藏，点父分类才出现） */}
+            {openGroupObj && openGroupObj.children.length > 1 ? (
+              <div className="vod__subcats" role="group" aria-label={`${openGroupObj.label} 的子分类`}>
+                {openGroupObj.children.map((c) => {
+                  // id 为空的分类点不动（源配置问题），置灰给出提示而不是静默无效
+                  const noId = c.id.trim() === ''
+                  return (
+                    <Focusable
+                      key={`${c.id}-${c.name}`}
+                      id={`vod-subcat-${c.id || c.name}`}
+                      group="vod-subcats"
+                      className={[
+                        'vod__subcat',
+                        c.id === activeCat ? 'vod__subcat--active' : '',
+                        noId ? 'vod__cat--disabled' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      disabled={noId}
+                      onActivate={() => onChildClick(c)}
+                      ariaLabel={c.name}
+                      title={noId ? `${c.name}（该源未提供分类 id，无法打开）` : c.name}
+                    >
+                      {c.name}
+                    </Focusable>
+                  )
+                })}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

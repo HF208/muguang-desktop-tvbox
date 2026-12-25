@@ -641,3 +641,72 @@
   border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
+/* ───────── 分类父子分组（父分类一行、点开才显示子分类） ───────── */
+.vod__cats-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: var(--sp-4);
+}
+.vod__cats-wrap .vod__cats {
+  margin-bottom: 0;
+}
+.vod__cat--parent {
+  gap: 0.3rem;
+}
+.vod__cat-caret {
+  display: inline-block;
+  font-size: 0.72rem;
+  line-height: 1;
+  opacity: 0.75;
+  transform: translateY(1px);
+  transition: transform var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+.vod__cat-caret.is-open {
+  transform: translateY(1px) rotate(180deg);
+  opacity: 1;
+}
+.vod__cat--active .vod__cat-caret {
+  opacity: 0.9;
+}
+/* 子分类行：比父分类更小的胶囊，略缩进，仅展开时出现 */
+.vod__subcats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.6rem 0.75rem;
+  margin-left: 0.25rem;
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--line-soft);
+}
+.vod__subcat {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 1.75rem;
+  padding: 0 0.75rem;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-2);
+  font-size: 0.84rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.vod__subcat:hover {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--text);
+}
+.vod__subcat--active,
+.vod__subcat--active:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+.vod__subcat.vod__cat--disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -94,7 +94,9 @@ export function SourcePicker({
   const sitesOfSub = useMemo(() => {
     if (!pickedSub) return []
     return sites
-      .filter((s) => s.origin === pickedSub)
+      // 本地 py/js 脚本源（origin = '__local__'）不属于任何订阅，
+      // 始终列在当前订阅站点后面（order 较大），方便随时选择
+      .filter((s) => s.origin === pickedSub || s.origin === '__local__')
       .slice()
       .sort((a, b) => a.order - b.order)
   }, [sites, pickedSub])

@@ -153,6 +153,28 @@ body.cursor-hidden * {
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* ## Focusable 不是原生 <button>
+ *
+ * 全局 `button { cursor: pointer }` 只对真正的 <button> 生效；而 Focusable
+ * 渲染的是 `<div role="button" tabIndex=-1>`，没有 UA 的按钮光标，也没有任何
+ * 规则给 .btn / [role=button] 设指针 —— 于是所有用 Focusable 做的按钮
+ * （点播页「上一页 / 下一页 / 首页 / 跳转」等 50 多处）鼠标移上去都是文本
+ * 光标（I 型竖线），像在文字里选字。
+ *
+ * 一并补齐：可点击的 .btn / focusable / role=button 用 pointer；禁用态
+ * （Focusable 用 aria-disabled="true" 而不是原生 disabled）用 not-allowed。
+ */
+.focusable,
+.btn,
+[role='button'] {
+  cursor: pointer;
+}
+.focusable[aria-disabled='true'],
+.btn[aria-disabled='true'],
+[role='button'][aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
 .btn--primary {
   background: var(--accent);
   /* 用 --on-accent 而不是写死 #fff：
