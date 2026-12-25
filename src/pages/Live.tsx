@@ -23,6 +23,7 @@ import {
   liveGroups,
   liveResolve,
   listLiveSources,
+  pickLiveFile,
   probe,
   refreshLiveSource,
   removeLiveSource,
@@ -33,6 +34,7 @@ import {
 import type { Health, LiveChannel, LiveGroup, LiveSource } from '../lib/types'
 import { errText } from '../lib/types'
 import { onApp } from '../lib/appEvents'
+import { sortChannelsByName } from '../lib/liveSort'
 import './Live.css'
 
 /** 每页频道数。60 个一页在 1080p 下一屏 5 行以上，翻页手感最好。 */
@@ -197,7 +199,18 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
             `分组 origin=${[...origins].slice(0, 4).join('|') || '(空)'}`,
         )
       }
-      setGroups(g)
+      // ## 频道按自然序排好再进 state（数字按数值、中文按拼音）
+      //
+      // 后端分组内的频道是按 `BTreeMap` 键序（Unicode 码位）输出的，
+      // 直接展示会是 CCTV-1、CCTV-10、CCTV-11、CCTV-13、CCTV-2 … 这种「乱序」。
+      // 在数据入口处统一排一次，右栏频道网格、自动定位到上次看的台
+      // （按通道下标算页码）等所有下游都拿到同一份顺序。
+      setGroups(
+        g.map((grp) => ({
+          ...grp,
+          channels: sortChannelsByName(grp.channels),
+        })),
+      )
       setSources(s)
       setActiveSubId(act)
     } catch (e) {
@@ -596,6 +609,25 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
     }
   }
 
+  /** 打开系统文件对话框选一个本地直播源文件，并把路径填进「地址」框。 */
+  const [pickingLocal, setPickingLocal] = useState(false)
+  const pickLocalSource = async () => {
+    if (pickingLocal) return
+    setPickingLocal(true)
+    setDlgError('')
+    try {
+      const path = await pickLiveFile()
+      if (path) {
+        setDlgSpec(path)
+        // 名称留空，用户想自定义再填（否则用文件名兜底）
+      }
+    } catch (e) {
+      setDlgError(errText(e))
+    } finally {
+      setPickingLocal(false)
+    }
+  }
+
   /** 提交「重命名直播源」。 */
   const submitRename = async () => {
     const id = dlg.source?.id
@@ -982,16 +1014,27 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
         <div className="modal__desc">
           填一个直播源地址，添加后会立刻拉取解析：
           <ul>
-            <li>支持 http(s) 链接，也支持本地路径 <code>D:\iptv\live.m3u</code></li>
+            <li>支持 http(s) 链接，也可以点下面「选择本地文件…」挑本机的 <code>.m3u / .m3u8 / .txt</code></li>
             <li>txt 每行 <code>频道名,http://...</code></li>
             <li>多线路写 <code>频道名|url1|url2</code></li>
             <li>分组标记 <code>组名,#genre#</code>，其后的频道都属于该组</li>
           </ul>
         </div>
         <div className="modal__field">
-          <label className="modal__label" htmlFor="live-spec">
-            地址
-          </label>
+          <div className="modal__label-row">
+            <label className="modal__label" htmlFor="live-spec">
+              地址
+            </label>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void pickLocalSource()}
+              disabled={pickingLocal || dlgBusy}
+              title="从本机选一个 m3u / m3u8 / txt 直播源文件"
+            >
+              {pickingLocal ? '打开文件对话框…' : '选择本地文件…'}
+            </button>
+          </div>
           <ModalInput
             value={dlgSpec}
             onChange={setDlgSpec}

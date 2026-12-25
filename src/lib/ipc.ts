@@ -636,6 +636,9 @@ export interface LocalMedia {
 /** 弹系统文件对话框（多选），返回识别出的媒体条目 */
 export const pickLocalFiles = () => call<LocalMedia[]>('pick_local_files')
 
+/** 弹系统文件对话框选择**直播源文件**（m3u / m3u8 / txt），返回选中的本地路径（取消返回空串） */
+export const pickLiveFile = () => call<string>('pick_live_file')
+
 /** 弹系统目录选择框，扫描其中的媒体文件（不递归） */
 export const pickLocalDir = () => call<LocalMedia[]>('pick_local_dir')
 
@@ -663,13 +666,39 @@ export const localMediaImport = (paths: string[]) =>
 export const localToUrl = (path: string) => {
   const p = path.replace(/\\/g, '/')
   const withSlash = p.startsWith('/') ? p : `/${p}`
-  return (
-    'file://' +
-    withSlash.replace(
-      /[^A-Za-z0-9\-._~/]/g,
-      (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'),
-    )
-  )
+  // ## 必须按 UTF-8 字节编码，并保留盘符冒号
+  //
+  // 旧实现用 `c.charCodeAt(0)` 对 UTF-16 码元编码：中文「影」= U+5F71 →
+  // `%5F71`（把两个字节当十六进制粘一起），不是合法的 UTF-8 百分号编码，
+  // mpv 读到的是乱码路径；同时把 `D:` 的冒号也编码成了 `%3A` ——
+  // `file:///D%3A/…` 不是合法 file URL（RFC 8089 要求盘符冒号原样）。
+  // 结果就是「mpv 打不开中文路径的本地视频」。
+  //
+  // 这里与 Rust 侧 `localmedia::to_file_url` 保持同一规则：
+  // 逐字节编码，仅保留 RFC 3986 unreserved + `/`，以及盘符后的 `:`。
+  const bytes = new TextEncoder().encode(withSlash)
+  let out = 'file://'
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]
+    const isUnreserved =
+      (b >= 0x41 && b <= 0x5a) || // A-Z
+      (b >= 0x61 && b <= 0x7a) || // a-z
+      (b >= 0x30 && b <= 0x39) || // 0-9
+      b === 0x2d || // -
+      b === 0x5f || // _
+      b === 0x2e || // .
+      b === 0x7e || // ~
+      b === 0x2f // /
+    if (isUnreserved) {
+      out += String.fromCharCode(b)
+    } else if (b === 0x3a && i === 2 && /[A-Za-z]/.test(String.fromCharCode(bytes[1]))) {
+      // 盘符冒号：file:///D:/... 中第 3 个字节（下标 2）紧跟单个字母
+      out += ':'
+    } else {
+      out += '%' + b.toString(16).toUpperCase().padStart(2, '0')
+    }
+  }
+  return out
 }
 
 /**
@@ -697,6 +726,75 @@ export const localToAssetUrl = (path: string) => convertFileSrc(path)
  */
 export const localUrlForEngine = (path: string, engine: 'builtin' | 'mpv') =>
   engine === 'mpv' ? localToUrl(path) : localToAssetUrl(path)
+
+/**
+ * 本地文件 URL → 磁盘路径（反解 `convertFileSrc` / `localToUrl` 的结果）。
+ *
+ * 两种形态都要认：
+ * - asset 协议：`http(s)://asset.localhost/<encodeURIComponent(完整路径)>`
+ *   （Tauri 在 Windows 上的 `convertFileSrc` 输出，整条路径被整体百分号编码，
+ *   例如 `C:\a\b.mp4` → `C%3A%5Ca%5Cb.mp4`；解码后直接还原出盘符与反斜杠）
+ * - file 协议：`file:///D:/%E5%BD%B1%E7%89%87/a%20b.mkv`（逐段编码）
+ *
+ * 不是本地地址时返回 `null`（http(s) 网络流、直播流等原样交给对应内核）。
+ */
+export function localPathFromUrl(url: string): string | null {
+  const u = (url || '').trim()
+  if (!u) return null
+  const asset = /^(?:https?:)?\/\/asset\.localhost\/(.*)$/i.exec(u)
+  if (asset) {
+    try {
+      return decodeURIComponent(asset[1])
+    } catch {
+      return null
+    }
+  }
+  if (u.startsWith('asset://localhost/')) {
+    try {
+      return decodeURIComponent(u.slice('asset://localhost/'.length))
+    } catch {
+      return null
+    }
+  }
+  if (/^file:\/\//i.test(u)) {
+    // file:///D:/a/b.mp4 → D:/a/b.mp4；file://server/share/a → \\server\share\a
+    let body = u.replace(/^file:\/\//i, '')
+    // 局域网共享（UNC）：没有盘符，形如 server/share/a
+    if (!/^\/?[A-Za-z]:[\\/]/.test(body)) {
+      try {
+        body = decodeURIComponent(body)
+      } catch {
+        /* 解码失败就用原样 */
+      }
+      return '\\\\' + body.replace(/^\/+/, '').replace(/\//g, '\\')
+    }
+    // 本地盘符：去掉盘符前多余的前导斜杠
+    body = body.replace(/^\/+/, '')
+    try {
+      body = decodeURIComponent(body)
+    } catch {
+      /* 解码失败就用原样 */
+    }
+    return body.replace(/\//g, '\\')
+  }
+  return null
+}
+
+/**
+ * 本地地址按目标内核归一化：内置必须用 asset 协议，mpv 必须用 file://。
+ *
+ * 进入播放页时本地剧集的 URL 是按「当时的内核」生成的（见 App.tsx 的
+ * `localUrlForEngine(path, getPlayerEngine())`）。一旦内核在页面内发生切换
+ * （手动切换 / 内置解码失败自动回退 mpv），原来的 URL 协议就不对了：
+ * - 内置失败自动切 mpv：手上还是 `http://asset.localhost/...` → mpv 打不开；
+ * - mpv 切回内置：手上还是 `file://` → WebView2 同源策略拒绝加载。
+ * 这里统一按目标内核重新生成，非本地地址原样返回。
+ */
+export function localUrlForTarget(url: string, engine: 'builtin' | 'mpv'): string {
+  const path = localPathFromUrl(url)
+  if (path == null) return url
+  return localUrlForEngine(path, engine)
+}
 
 // ───────────────────────── 去广告 ─────────────────────────
 

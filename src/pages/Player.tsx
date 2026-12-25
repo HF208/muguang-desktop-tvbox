@@ -61,6 +61,7 @@ import {
   uiLog,
   openExternal,
   openInWebview,
+  localUrlForTarget,
 } from '../lib/ipc'
 import {
   getPlayerEngine,
@@ -1332,7 +1333,16 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
       if (!resolving) toast('没有可播放的地址，无法切换到 mpv', 'error')
       return
     }
-    void uiLog(`[mpv] 启动播放：engine=${engine} url=${playUrl.slice(0, 70)}`)
+    // ## mpv 需要 file:// 而不是 asset://
+    //
+    // 本地视频进页面时 URL 是按「当时的内核」生成的：内置是
+    // `http://asset.localhost/<百分号编码路径>`，mpv 是 `file:///...`。
+    // 内置解码失败自动回退 mpv（或用户手动切 mpv）后，playUrl 还是 asset 协议 ——
+    // mpv 不认 WebView 的 asset 协议，拿它 open 只会报错/黑屏。
+    // 这里按目标内核重新归一化：本地地址一律转成 file:// 再交给 mpv；
+    // 网络流（http/https/m3u8 直播源）原样返回，不受影响。
+    const mpvTargetUrl = localUrlForTarget(playUrl, 'mpv')
+    void uiLog(`[mpv] 启动播放：engine=${engine} url=${mpvTargetUrl.slice(0, 70)}`)
 
     let cancelled = false
     // ## 串行化 mpv 启动
@@ -1347,7 +1357,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
         const cur = await fetchPlayerState()
         if (cancelled) return
         // 已经是这条地址（直播页会先自己 playerOpen 再进播放页）→ 不重启
-        if (cur.open && cur.url === playUrl) {
+        if (cur.open && cur.url === mpvTargetUrl) {
           mpvOpenedUrlRef.current = cur.url
           setState(cur)
           return
@@ -1419,7 +1429,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
         //   · 夸克 MKV 拖动 → 无文件总长，seek 到尾部取索引失败卡死。
         // 宿主流代理（proxyRoute）会补上真实的区间头 + 总长度（按容器头推算），
         // 所以 mpv 也要先把地址登记进去；已带源请求头时代理会自己补头。
-        let mpvUrl = playUrl
+        let mpvUrl = mpvTargetUrl
         let mpvHeaders = streamHeaders
         //
         // 只对「源内部本机代理」（形如 `http://127.0.0.1:<端口>/proxy?do=pan…`）
@@ -2921,6 +2931,10 @@ const FAST_FAILED_THRESHOLD = 3
     mpvResumeTriedRef.current = 0
     resumeBuiltinRef.current = 0
     resumeAfterSwitchRef.current = 0
+    // 换集 / 换源后允许新一轮「内置失败 → 自动切 mpv」的尝试：
+    // 上一集的回退记录不能带到新的一集，否则新一集内置同样解码失败时
+    // 会被误判成「已经试过回退」而只弹错误、不切 mpv。
+    fallbackTriedRef.current = false
     userSeekSeqRef.current += 1
     if (seekTimerRef.current !== null) {
       window.clearTimeout(seekTimerRef.current)
@@ -4356,7 +4370,9 @@ const FAST_FAILED_THRESHOLD = 3
             // 一直不出现，先看是不是 resolving 卡在 true —— 那界面其实
             // 一直停在「正在获取播放地址…」，根本没挂播放器。
             <VideoEngine
-              url={playUrl}
+              // 内置内核只认 asset 协议加载本地文件：如果进入时是 mpv（file://）
+              // 或其它原因拿到 file://，这里按目标内核归一化（网络流原样返回）。
+              url={localUrlForTarget(playUrl, 'builtin')}
               isLive={isLive}
               headers={streamHeaders}
               contentType={streamContentType}

@@ -141,6 +141,22 @@
   letter-spacing: 0.04em;
 }
 
+/* 标签 + 右侧小按钮（如「选择本地文件…」）同一行 */
+.modal__label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+/* 小号按钮：用于表单标签旁的轻量操作 */
+.btn--sm {
+  min-height: 1.9rem;
+  padding: 0 0.7rem;
+  font-size: 0.8rem;
+  border-radius: var(--r-btn);
+}
+
 .modal__input {
   width: 100%;
   min-height: 2.5rem;

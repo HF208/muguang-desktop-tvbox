@@ -3196,6 +3196,113 @@ pub async fn pick_local_files() -> Result<Vec<crate::localmedia::LocalMedia>> {
     }
 }
 
+/// 弹系统文件对话框选择**直播源文件**（m3u / m3u8 / txt），返回选中的本地路径。
+///
+/// 与 `pick_local_files` 的区别：
+/// - 只做单选（一次加一份源，多选反而搞不清该用哪个名字）；
+/// - 过滤器只突出直播源格式，但也允许「所有文件」—— 有些源扩展名很奇怪；
+/// - 返回**原始路径**而不是解析后的媒体条目，调用方直接作为直播源的 spec 提交，
+///   后端 `fetch_bytes` 天生支持本地路径（见其 `!starts_with("http")` 分支）。
+#[tauri::command]
+pub async fn pick_live_file() -> Result<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows_pick_live_file()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err(Error::Unsupported("当前平台暂不支持文件选择".into()))
+    }
+}
+
+/// 用 Win32 `GetOpenFileNameW` 单选直播源文件，返回完整路径（取消返回空串）。
+#[cfg(target_os = "windows")]
+fn windows_pick_live_file() -> Result<String> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    #[repr(C)]
+    struct OpenFileNameW {
+        l_struct_size: u32,
+        hwnd_owner: isize,
+        h_instance: isize,
+        lpstr_filter: *const u16,
+        lpstr_custom_filter: *const u16,
+        n_max_cust_filter: u32,
+        n_filter_index: u32,
+        lpstr_file: *mut u16,
+        n_max_file: u32,
+        lpstr_file_title: *const u16,
+        n_max_file_title: u32,
+        lpstr_initial_dir: *const u16,
+        lpstr_title: *const u16,
+        flags: u32,
+        n_file_offset: u16,
+        n_file_extension: u16,
+        lpstr_def_ext: *const u16,
+        lpstr_cust_data: *const u16,
+        lpfn_hook: isize,
+        lp_template_name: *const u16,
+        pv_reserved: *mut u8,
+        dw_reserved: u32,
+        flags_ex: u32,
+    }
+
+    #[link(name = "comdlg32")]
+    extern "system" {
+        fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> i32;
+    }
+
+    let to_wide = |s: &str| -> Vec<u16> { OsString::from(s).encode_wide().chain(Some(0)).collect() };
+
+    // 第一项直播源常用扩展名，第二项兜底所有文件
+    let filter: Vec<u16> = to_wide(
+        "直播源文件\0*.m3u;*.m3u8;*.txt\0M3U 播放列表\0*.m3u;*.m3u8\0纯文本频道列表\0*.txt\0所有文件\0*.*\0",
+    );
+
+    let mut buf = vec![0u16; 4096];
+    // 标题必须先绑定到局部变量，保证在调用期间存活
+    let title_wide = to_wide("选择直播源文件");
+    let mut ofn = OpenFileNameW {
+        l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+        hwnd_owner: 0,
+        h_instance: 0,
+        lpstr_filter: filter.as_ptr(),
+        lpstr_custom_filter: std::ptr::null(),
+        n_max_cust_filter: 0,
+        n_filter_index: 1,
+        lpstr_file: buf.as_mut_ptr(),
+        n_max_file: buf.len() as u32,
+        lpstr_file_title: std::ptr::null(),
+        n_max_file_title: 0,
+        lpstr_initial_dir: std::ptr::null(),
+        lpstr_title: title_wide.as_ptr(),
+        // OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER（单选，不带 ALLOWMULTISELECT）
+        flags: 0x0000_1000 | 0x0000_0800 | 0x0008_0000,
+        n_file_offset: 0,
+        n_file_extension: 0,
+        lpstr_def_ext: std::ptr::null(),
+        lpstr_cust_data: std::ptr::null(),
+        lpfn_hook: 0,
+        lp_template_name: std::ptr::null(),
+        pv_reserved: std::ptr::null_mut(),
+        dw_reserved: 0,
+        flags_ex: 0,
+    };
+
+    let ok = unsafe { GetOpenFileNameW(&mut ofn) };
+    if ok == 0 {
+        return Ok(String::new()); // 用户取消
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    if len == 0 {
+        return Ok(String::new());
+    }
+    Ok(OsString::from_wide(&buf[..len])
+        .to_string_lossy()
+        .to_string())
+}
+
 /// 弹系统对话框选择**目录**，扫描其中的媒体文件。
 #[tauri::command]
 pub async fn pick_local_dir() -> Result<Vec<crate::localmedia::LocalMedia>> {

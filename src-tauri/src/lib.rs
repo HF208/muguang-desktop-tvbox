@@ -683,6 +683,7 @@ pub fn run() {
             commands::local_media_scan,
             commands::pick_local_files,
             commands::pick_local_dir,
+            commands::pick_live_file,
             commands_download::download_start,
             commands_download::download_cancel,
             commands_download::download_dir,
