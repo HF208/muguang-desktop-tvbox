@@ -44,7 +44,12 @@ import type { SiteCategory } from '../lib/ipc'
 import type { Item, Site, Subscription } from '../lib/types'
 import { errText } from '../lib/types'
 import { emitApp } from '../lib/appEvents'
-import { directChildOf, groupCategories, groupHasCategory } from '../lib/vodCategories'
+import {
+  groupCategories,
+  groupHasCategory,
+  hasChildCategories,
+  type CategoryGroup,
+} from '../lib/vodCategories'
 import { useSpatialNav } from '../hooks/useSpatialNav'
 import {
   lastSiteOf,
@@ -111,6 +116,20 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
    * 点父分类时展开/收起它的子分类；换站点时重置。
    */
   const [openGroup, setOpenGroup] = useState('')
+  /**
+   * 网盘站点（夸克 / UC / 百度 / 123 云盘 …）的目录栈。
+   *
+   * ## 为什么需要
+   *
+   * 这类站点不是影片目录，而是**文件夹浏览器**：列表里混着文件夹和文件，
+   * 靠条目的 `tag === 'folder'` 区分。以前点文件夹也走详情页，
+   * 而文件夹没有选集 → 用户看到的就是「网盘站点打不开 / 没有选集」。
+   *
+   * 现在点文件夹 = 切到该目录（`categoryContent` 用文件夹 id），
+   * 栈里记下每一层，页面顶部给「返回上一级」。
+   * 普通站点永远不会往栈里塞东西，行为不变。
+   */
+  const [dirStack, setDirStack] = useState<{ id: string; name: string }[]>([])
 
   const [items, setItems] = useState<Item[]>([])
   const [page, setPage] = useState(1)
@@ -312,7 +331,7 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
    * 关键：不能直接用 `sites` 数组的相对顺序。合并视图是按
    * 「全局首次出现」排的，跨订阅存在同名站点时会错位 ——
    * 实测「多多」「苹果」同时存在于潇洒/饭太硬/快播三个订阅，
-   * 结果快播订阅的前两位被它们抢占（真实首位是「黄色仓库」）。
+   * 结果快播订阅的前两位被它们抢占（真实首位是另一个站点）。
    *
    * `Site.order` 是后端记录的「在所属订阅快照里的位置」，
    * 用它排序才真正还原订阅作者排的顺序。
@@ -356,6 +375,8 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
       setCats([])
       // 换站点：父分类展开状态重置（子分类默认隐藏）
       setOpenGroup('')
+      // 换站点：网盘目录栈清空（回到该站点自己的根目录）
+      setDirStack([])
       setHasHome(false)
       homeItemsRef.current = []
       setActiveCat('')
@@ -452,7 +473,15 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
             ? real.length > 0
             : pageData.categories.some(
                 (c) => c.id === remembered.cat && c.id.trim() !== '',
-              ))
+              ) ||
+              /**
+               * 网盘站点的「目录」不是站点分类：`activeCat` 是源给的
+               * JSON 串（`[{"folder":…}]`），永远不会出现在 `categories` 里。
+               * 如果只按分类列表判断，用户从网盘目录里点开一个文件、
+               * 看完返回时会被踢回站点根目录，得重新一层层翻进去。
+               * 这里把「形如 JSON 的目录 id」也当作可恢复目标。
+               */
+              remembered.cat.trim().startsWith('['))
 
         if (canRestore && remembered) {
           const snap = remembered.items ?? []
@@ -686,36 +715,43 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
   )
 
   /**
-   * 站点真实分类 → 父子两级分组（只用于展示层）。
+   * 站点真实分类 → 一级标签（站点有真实父分类时，才把明确的细分类挂到它下面）。
    *
-   * 源返回的 `class` 是扁平的一长串（电影/动作片/喜剧片/电视剧/国产剧/韩剧…）。
-   * 这里按名称归到父分类下：第一行只显示父分类，子分类默认隐藏，
-   * 点父分类后才展开它的子分类。
+   * 站点返回的 `class` 是扁平列表，但粒度各不相同：
+   *   - 有父分类的站点（电影/动作片/喜剧片、电视剧/国产剧/韩剧…）→ 父分类是一级标签，
+   *     子分类默认隐藏，点父分类后展开；
+   *   - 只有子分类、没有父分类的站点（各分类彼此平行，没有任何大类）
+   *     → 不强制造父分类，站点返回的分类原样平铺成一级标签，每个都能直接点开。
    */
   const catGroups = useMemo(() => groupCategories(cats), [cats])
-  /** 当前展开的父分组对象（找不到则 null） */
+  /** 当前展开的一级标签对象（找不到则 null） */
   const openGroupObj = useMemo(
     () => catGroups.find((g) => g.key === openGroup) ?? null,
     [catGroups, openGroup],
   )
-  /** 当前 activeCat 属于哪些父分组（用于父分类高亮） */
+  /** 当前 activeCat 属于哪个一级标签（用于一级标签高亮） */
   const activeGroupKey = useMemo(() => {
     if (!activeCat || activeCat === HOME_CAT) return ''
     const g = catGroups.find((grp) => groupHasCategory(grp, activeCat))
     return g?.key ?? ''
   }, [catGroups, activeCat])
 
-  /** 点父分类：展开/收起子分类；若父分类本身就是源的分类（如「纪录片」），同时直接切到它 */
-  const onParentClick = useCallback(
-    (g: ReturnType<typeof groupCategories>[number]) => {
-      setOpenGroup((prev) => (prev === g.key ? '' : g.key))
-      const direct = directChildOf(g)
-      if (direct && direct.id.trim() !== '') {
-        if (direct.id !== activeCat) void switchCat(direct.id, 1)
-      } else if (g.label === '其他' && g.children.length === 1) {
-        // 「其他」里只有一个分类时直接切过去
-        const only = g.children[0]
-        if (only.id.trim() !== '' && only.id !== activeCat) void switchCat(only.id, 1)
+  /**
+   * 点一级标签：
+   * - 站点真实父分类（带子分类）：只展开/收起子分类行，点具体子分类才切换内容；
+   * - 平铺的独立分类：直接切到它，并收起可能开着的其他子分类行。
+   */
+  const onGroupClick = useCallback(
+    (g: CategoryGroup) => {
+      if (hasChildCategories(g)) {
+        setOpenGroup((prev) => (prev === g.key ? '' : g.key))
+        return
+      }
+      // 没有子分类的平铺标签 = 站点真实分类，点击直接切过去
+      setOpenGroup('')
+      setDirStack([])
+      if (g.parent.id.trim() !== '' && g.parent.id !== activeCat) {
+        void switchCat(g.parent.id, 1)
       }
     },
     [activeCat, switchCat],
@@ -725,10 +761,48 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
   const onChildClick = useCallback(
     (c: SiteCategory) => {
       if (c.id.trim() === '') return
+      // 从分类标签进入 = 回到目录根，清空网盘目录栈
+      setDirStack([])
       void switchCat(c.id, 1)
     },
     [switchCat],
   )
+
+  /**
+   * 网盘站点：点文件夹 → 进这一层目录。
+   *
+   * 站点的文件夹条目 id 就是下一层 `categoryContent` 的 tid，
+   * 所以「进目录」等价于「切一个分类」，只是把层级记进 `dirStack`。
+   */
+  const openFolder = useCallback(
+    (it: Item) => {
+      setDirStack((prev) => [...prev, { id: it.id, name: it.name }])
+      void switchCat(it.id, 1)
+    },
+    [switchCat],
+  )
+
+  /** 网盘站点：返回上一级目录（回到根时用第一个真实分类） */
+  const goUpDir = useCallback(() => {
+    setDirStack((prev) => {
+      const next = prev.slice(0, -1)
+      const target = next.length > 0 ? next[next.length - 1].id : cats[0]?.id ?? ''
+      if (target.trim() !== '') void switchCat(target, 1)
+      return next
+    })
+  }, [cats, switchCat])
+
+  /**
+   * 当前是否处在「网盘目录浏览」模式。
+   *
+   * 判据两条，任一成立即可：
+   *  1. 目录栈非空（用户已进过文件夹）；
+   *  2. 当前分类 id 是网盘源的 JSON 串（`[{"folder":…}]`）。
+   *
+   * 命中时不显示翻页栏：网盘源一次给一整层，`items >= 18` 只是巧合，
+   * 翻页会请求到不存在的第 2 页，看起来像「点了没反应」。
+   */
+  const netdiskMode = dirStack.length > 0 || activeCat.trim().startsWith('[')
 
   /**
    * 跳到输入的页码。
@@ -801,7 +875,8 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
         */}
         {hasHome || cats.length > 0 ? (
           <div className="vod__cats-wrap">
-            {/* 第一行：推荐 + 父分类（站点真实分类按名称归组而来） */}
+            {/* 第一行：推荐 + 站点分类（有真实父分类的站点显示父分类，子分类收在第二行；
+                只有子分类的站点则把站点返回的分类原样平铺，不强制造父分类） */}
             <div className="vod__cats">
               {hasHome ? (
                 <Focusable
@@ -815,6 +890,7 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
                     .join(' ')}
                   onActivate={() => {
                     setOpenGroup('')
+                    setDirStack([])
                     void switchCat(HOME_CAT, 1)
                   }}
                   ariaLabel="推荐"
@@ -824,9 +900,10 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
                 </Focusable>
               ) : null}
               {catGroups.map((g) => {
-                const hasKids = g.children.length > 1 || (g.children[0]?.name ?? '') !== g.label
+                const hasKids = hasChildCategories(g)
                 const isOpen = openGroup === g.key
                 const isActiveGroup = activeGroupKey === g.key
+                const noId = g.parent.id.trim() === ''
                 return (
                   <Focusable
                     key={g.key}
@@ -834,18 +911,22 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
                     group="vod-cats"
                     className={[
                       'vod__cat',
-                      'vod__cat--parent',
+                      hasKids ? 'vod__cat--parent' : '',
                       isActiveGroup ? 'vod__cat--active' : '',
-                      isOpen ? 'vod__cat--open' : '',
+                      hasKids && isOpen ? 'vod__cat--open' : '',
+                      noId ? 'vod__cat--disabled' : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                    onActivate={() => onParentClick(g)}
+                    disabled={noId}
+                    onActivate={() => onGroupClick(g)}
                     ariaLabel={g.label}
                     title={
-                      hasKids
-                        ? `${g.label}：点开查看 ${g.children.length} 个子分类`
-                        : g.label
+                      noId
+                        ? `${g.label}（该源未提供分类 id，无法打开）`
+                        : hasKids
+                          ? `${g.label}：点开查看 ${g.children.length} 个子分类`
+                          : g.label
                     }
                   >
                     {g.label}
@@ -861,16 +942,17 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
                 )
               })}
             </div>
-            {/* 第二行：当前父分类的子分类（默认隐藏，点父分类才出现） */}
-            {openGroupObj && openGroupObj.children.length > 1 ? (
+            {/* 第二行：当前父分类的子分类（默认隐藏，点父分类才出现）。
+                只有真实父分类才可能有子分类；平铺的站点不会渲染这一行。 */}
+            {openGroupObj && hasChildCategories(openGroupObj) ? (
               <div className="vod__subcats" role="group" aria-label={`${openGroupObj.label} 的子分类`}>
-                {openGroupObj.children.map((c) => {
+                {openGroupObj.children.map((c, idx) => {
                   // id 为空的分类点不动（源配置问题），置灰给出提示而不是静默无效
                   const noId = c.id.trim() === ''
                   return (
                     <Focusable
-                      key={`${c.id}-${c.name}`}
-                      id={`vod-subcat-${c.id || c.name}`}
+                      key={`${idx}-${c.id}-${c.name}`}
+                      id={`vod-subcat-${openGroupObj.key}-${idx}`}
                       group="vod-subcats"
                       className={[
                         'vod__subcat',
@@ -951,6 +1033,33 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
           </div>
         ) : (
           <>
+            {/* ── 网盘目录条 ──
+                只有网盘类站点（条目带 `tag`）才会出现。
+                「返回上一级」是这类站点唯一的导航方式：
+                没有它，进了文件夹就退不出来。 */}
+            {netdiskMode ? (
+              <div className="vod__dirbar">
+                {/* 有目录栈时退回上一层；栈空但当前就在某个网盘目录里
+                    （例如从播放页返回后组件重挂载）时，退回到站点根分类。 */}
+                {dirStack.length > 0 || activeCat.trim().startsWith('[') ? (
+                  <Focusable
+                    id="vod-dir-up"
+                    group="vod-dir"
+                    className="vod__dirbtn"
+                    onActivate={goUpDir}
+                    ariaLabel="返回上一级目录"
+                    title="返回上一级目录"
+                  >
+                    ← 上一级
+                  </Focusable>
+                ) : null}
+                <span className="vod__dirpath u-ellipsis">
+                  {dirStack.length > 0
+                    ? ['网盘根目录', ...dirStack.map((d) => d.name)].join(' / ')
+                    : '网盘目录'}
+                </span>
+              </div>
+            ) : null}
             <div className="vod__grid">
               {items.map((it, idx) => (
                 <Card
@@ -960,7 +1069,14 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
                   pic={it.pic}
                   remarks={it.remarks}
                   year={it.year}
+                  tag={it.tag}
                   onOpen={() => {
+                    // 网盘文件夹：进这一层目录，**不要**走详情页
+                    // （文件夹没有选集，走详情只会得到 0 集空页）。
+                    if (it.tag === 'folder') {
+                      openFolder(it)
+                      return
+                    }
                     // 记下「用户最后点开的是哪一部」和当前滚动位置：
                     // 从详情返回时靠它们精确落回原处（见外层的恢复逻辑）。
                     const sk = siteKeyRef.current
@@ -983,7 +1099,7 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
                 源站根本不提供 page 参数 —— 给它挂上一页/下一页/跳转
                 全是假的：点了要么原地不动，要么报错。
                 所以整个翻页栏只在真正的分类下渲染。 */}
-            {activeCat !== HOME_CAT ? (
+            {activeCat !== HOME_CAT && !netdiskMode ? (
             <div className="vod__pager">
               {/* 首页 / 末页不是必须的，但看几十页的分类时
                   「一路点上一页回去」非常烦，直接给个回到第 1 页的入口。 */}

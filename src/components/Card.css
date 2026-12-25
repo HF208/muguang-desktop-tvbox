@@ -104,3 +104,32 @@
   flex: none;
   font-size: 0.85rem;
 }
+
+/* ── 网盘源的文件夹条目 ──
+   文件夹没有自己的封面（源统一给一张通用图），光看海报分不清
+   「点进去还能再翻一层」还是「点了直接播」，所以整块换成文件夹标识。 */
+.card--folder .card__poster {
+  background: var(--card-raise);
+}
+.card__folder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  background: rgba(8, 10, 14, 0.5);
+  color: var(--text);
+  pointer-events: none;
+}
+.card__folder-icon {
+  font-size: 2.2rem;
+  line-height: 1;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+}
+.card__folder-text {
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  opacity: 0.9;
+}

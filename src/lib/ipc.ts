@@ -1141,7 +1141,7 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   switch (cmd) {
     case 'app_info':
       return mockResult<unknown>({
-        version: '0.2.0-mock',
+        version: '0.2.1-mock',
         os: 'windows (浏览器预览)',
         arch: 'x86_64',
         webview: 'mock',
@@ -1317,10 +1317,10 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     case 'runtime_stats':
       return mockResult<unknown>({ pool: [], relay: [], uptimeMs: 123456, spawns: 3, errors: 1 }) as Promise<T>
     case 'diag_report':
-      return mockResult<unknown>('暮光 0.2.0-mock\n（浏览器预览环境，无真实诊断数据）') as Promise<T>
+      return mockResult<unknown>('暮光 0.2.1-mock\n（浏览器预览环境，无真实诊断数据）') as Promise<T>
     case 'check_update':
       return mockResult<unknown>({
-        current: '0.2.0-mock',
+        current: '0.2.1-mock',
         page: 'https://github.com/HF208/muguang-desktop-tvbox/releases',
         mirrors: [{ name: 'GitHub Releases', url: 'https://github.com/HF208/muguang-desktop-tvbox/releases', note: '最新版本都在这里发布' }],
         hasUpdate: false,

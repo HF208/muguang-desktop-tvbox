@@ -72,6 +72,19 @@ pub struct Item {
     pub remarks: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub year: Option<String>,
+    /// 源给的条目类型标记（TVBox 的 `vod_tag`）。
+    ///
+    /// ## 为什么必须透到前端
+    ///
+    /// 网盘类站点（潇洒的「夸克网盘 / UC网盘 / 百度网盘 / 123云盘 …」）不是
+    /// 影片目录，而是**文件夹浏览器**：列表里既有文件夹也有文件，
+    /// 靠 `vod_tag` 区分（`folder` / `file`）。
+    ///
+    /// 以前这里把它丢了，于是文件夹被当成影片：点进去走详情接口，
+    /// 详情返回 0 集 —— 用户看到的就是「网盘站点打不开 / 没有选集」。
+    /// 透传之后前端才知道「这个条目该继续进目录，而不是开详情页」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

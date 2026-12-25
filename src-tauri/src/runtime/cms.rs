@@ -260,6 +260,7 @@ fn map_items(v: &Value) -> Vec<Item> {
                 pic: sfield(o, &["vod_pic", "pic"]).filter(|p| p.starts_with("http")),
                 year: sfield(o, &["vod_year", "year"]),
                 remarks,
+                tag: None,
             })
         })
         .collect()

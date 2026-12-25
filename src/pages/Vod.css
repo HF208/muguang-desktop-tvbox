@@ -710,3 +710,35 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* ── 网盘目录条（只有网盘类站点会出现）──
+   网盘站点是文件夹浏览器，没有「返回上一级」就退不出子目录。 */
+.vod__dirbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: var(--sp-3);
+}
+
+.vod__dirbtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 1.9rem;
+  padding: 0 0.85rem;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.vod__dirbtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.vod__dirpath {
+  min-width: 0;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}

@@ -327,6 +327,45 @@ pub async fn pan_sync_files(
     Ok(n)
 }
 
+/// 调用网盘类源之前的「凭据就绪」自检。
+///
+/// ## 为什么不能只在启动时同步一次
+///
+/// 网盘源判断「是否已登录」的方式是**读文件**：
+/// `<tmpdir>/tvbox-ext/TVBox/{quark_cookie.txt,uc_cookie.txt,baidu.txt}`。
+/// 这几个文件在 `%TEMP%` 下 —— Windows 磁盘清理、重启、第三方清理工具
+/// 都可能把它们删掉，而真正的登录凭据还在 `prefs.json` 里。
+/// 文件一没，源就返回「还未登录夸克账号，请前往【配置中心】登录」，
+/// 用户侧看到的就是「网盘站点没有内容 / 没有选集」。
+///
+/// 启动时已经补过一次（见 `lib.rs`），但用户可能一直开着程序：
+/// 中途文件被清掉后，只有重新登录或手动点「重新同步」才会恢复。
+/// 所以这里在**每次真正调用网盘源之前**再检查一遍（最多 3 次 stat，
+/// 命中即返回，几微秒），把「凭据在 prefs 里就一定可用」这条保证做实。
+///
+/// 非网盘站点直接 return，不引入任何额外开销。
+pub async fn ensure_pan_credentials(state: &std::sync::Arc<AppState>, site_key: &str) {
+    let merged = state.config.merged().await;
+    let Some(spec) = merged.sites.iter().find(|s| s.key == site_key) else {
+        return;
+    };
+    let api = spec.api.to_ascii_lowercase();
+    // 覆盖 csp_PanQuark / csp_PanUC / csp_PanBaidu / csp_Pan123 / csp_PanWebShare /
+    // csp_PanMarket / csp_MyPanGuard / csp_MDrive … 以及自定义的全限定类名。
+    let is_pan = api.contains("pan") || api.contains("drive");
+    if !is_pan {
+        return;
+    }
+    let prefs = state.config.prefs().await;
+    let n = crate::pandrive::sync_missing_cookie_files(&prefs.pan_accounts);
+    if n > 0 {
+        state.logger.info(
+            "pan",
+            &format!("调用网盘源「{site_key}」前补齐 {n} 个 cookie 文件（%TEMP% 被清理后自动恢复）"),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

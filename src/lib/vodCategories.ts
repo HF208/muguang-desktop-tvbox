@@ -1,21 +1,28 @@
-// vodCategories.ts — 把站点返回的「真实分类」按名称归到父分类下（父子两级）。
+// vodCategories.ts — 把站点返回的「真实分类」整理成父子两级。
 //
-// ## 为什么需要
+// ## 为什么不再「按名字强制归类」
 //
-// TVBox 站点 homeContent 的 `class` 是一张**扁平**列表：
+// TVBox 站点 homeContent 的 `class` 是一张扁平列表，但不同站点给的粒度并不一样：
 //
-//   电影、动作片、喜剧片、爱情片、科幻片、电视剧、国产剧、韩剧、综艺、大陆综艺、动漫、国产动漫…
+//   A. 有的站点给的是「父分类 + 子分类」：
+//        电影、动作片、喜剧片、电视剧、国产剧、韩剧、综艺、大陆综艺、动漫、国产动漫…
+//      这里的「电影 / 电视剧 / 综艺 / 动漫」本身就是站点真实分类（有 type_id、能点开），
+//      后面那些才是挂在它们下面的细分类型。
 //
-// 点播页原来把这一整排原样铺出来：几十个标签横向滚动，大类和小类混在一起，
-// 用户既看不出层级，也很难快速找到想看的细分类型。
+//   B. 有的站点只给子分类，根本没有父分类。比如某站点只返回：
+//        一类、二类、三类、四类、五类、六类、动漫剧情、七类
+//      它没有「动漫」这个分类；「动漫剧情」只是名字里带「动漫」二字的独立栏目。
+//      这类站点如果按名字硬套一个「动漫」父分类，就会出现点不动的假父级，
+//      真正的分类反而被塞进「其他」里藏起来。
 //
-// 现在按名称把同一类的细分类归到父分类下：
-//   - 第一行只显示父分类：推荐、电影、电视剧、综艺、动漫、纪录片、短剧…
-//   - 子分类默认隐藏；点父分类后，才在第二行展开该父分类下的子分类
-//   - 点具体子分类才真正切换分类内容
+// ## 现在的规则
 //
-// 全部依据站点真实返回的分类名，不臆造分类；无法归类的分类单独成组
-// （以它自己的名字作父分类，直接点击即可）。
+// 1. 只有站点的分类列表里**真实存在**父分类条目（如「电影」）时，才把它当作父分类；
+// 2. 父分类下只收真正以「细分类命名」出现的子分类（动作片 / 国产剧 / 大陆综艺 / 国产动漫…）；
+// 3. 没有真实父分类的站点：站点返回哪些分类就原样平铺哪些分类，一个不少、一个不改名；
+// 4. 不存在的「其他」分组不再生成 —— 无法归入任何真实父分类的条目本身就是一级标签。
+//
+// 每个一级标签都对应站点真实返回的一条分类（以它自己的 id 切分类），绝不臆造。
 
 export interface SiteCategoryLike {
   id: string
@@ -23,130 +30,142 @@ export interface SiteCategoryLike {
 }
 
 export interface CategoryGroup {
-  /** 稳定的父分类 key（内部用，不显示） */
+  /** 稳定且唯一的标签 key（内部用，不显示） */
   key: string
-  /** 父分类显示名（如「电影」「电视剧」） */
+  /** 一级标签显示名：始终是站点真实分类的原名，不翻译、不改名 */
   label: string
-  /** 该父分类下的子分类（保持源返回顺序） */
+  /**
+   * 这一行对应的站点真实分类。
+   * - 有子分类时：它是站点自己给出的父分类（点击切到父分类并展开子分类）；
+   * - 没有子分类时：它就是一个普通的独立分类（点击直接切过去）。
+   */
+  parent: SiteCategoryLike
+  /** 挂在该父分类下的子分类（保持源返回顺序）；平铺的独立分类为空数组 */
   children: SiteCategoryLike[]
 }
 
-/** 父分类的固定展示顺序 */
-const PARENT_ORDER = ['电影', '电视剧', '综艺', '动漫', '纪录片', '短剧', '体育', '音乐', '其他']
-
-/** 名称 → 父分类 的判定规则（按顺序匹配，先命中者胜）。 */
-function parentOf(name: string): string {
-  const n = (name || '').trim()
-  if (!n) return '其他'
-
-  // ── 短剧：优先判定（避免「短剧」被「剧」抢走）──
-  if (n.includes('短剧') || n.includes('爽剧')) return '短剧'
-
-  // ── 纪录片 ──
-  if (n.includes('纪录') || n.includes('记录片')) return '纪录片'
-
-  // ── 动漫 / 动画 ──
-  if (n.includes('动漫') || n.includes('动画') || n.includes('国漫') || n.includes('番剧')) {
-    return '动漫'
-  }
-
-  // ── 综艺 ──
-  if (n.includes('综艺')) return '综艺'
-
-  // ── 体育 / 音乐 ──
-  if (n.includes('体育') || n.includes('篮球') || n.includes('足球') || n.includes('NBA') || n.includes('赛事')) {
-    return '体育'
-  }
-  if (n.includes('音乐') || /^MV/i.test(n)) return '音乐'
-
-  // ── 电影（含「动作片/喜剧片/…」这类细分类）──
-  if (n.includes('电影')) return '电影'
-  const movieGenre =
-    /(动作|喜剧|爱情|科幻|恐怖|剧情|战争|灾难|悬疑|犯罪|奇幻|武侠|古装|歌舞|冒险|惊悚|家庭|历史|短片|同性|音乐|运动|西部|丧尸|伦理|邵氏|纪实)片/.test(
-      n,
-    )
-  if (movieGenre) return '电影'
-  if (n === '电影片' || n === '电影') return '电影'
-
-  // ── 电视剧（含「国产剧/港剧/韩剧/欧美剧/连续剧/…」）──
-  if (
-    n.includes('电视剧') ||
-    n.includes('连续剧') ||
-    n.includes('剧集') ||
-    n.includes('国产剧') ||
-    n.includes('大陆剧') ||
-    n.includes('内地剧') ||
-    n.includes('港剧') ||
-    n.includes('香港剧') ||
-    n.includes('台湾剧') ||
-    n.includes('台剧') ||
-    n.includes('港台剧') ||
-    n.includes('日剧') ||
-    n.includes('日本剧') ||
-    n.includes('韩剧') ||
-    n.includes('韩国剧') ||
-    n.includes('欧美剧') ||
-    n.includes('美国剧') ||
-    n.includes('英国剧') ||
-    n.includes('泰国剧') ||
-    n.includes('泰剧') ||
-    n.includes('海外剧') ||
-    n.includes('新马剧') ||
-    n.includes('新加坡剧')
-  ) {
-    return '电视剧'
-  }
-  // 兜底：以「剧」结尾的也归到电视剧（如「偶像剧」「言情剧」）
-  if (n.endsWith('剧') && n.length <= 6) return '电视剧'
-
-  return '其他'
-}
+/** 允许作为父分类的「家族」：family 内部用，name 是父分类真实名字的别名（首个优先）。 */
+const PARENT_FAMILIES: ReadonlyArray<{ family: string; names: readonly string[] }> = [
+  // 「电影」是电影类父级；「最新电影」「豆瓣电影Top250」这类独立栏目不算。
+  { family: 'movie', names: ['电影'] },
+  // 不同站点对电视剧父级的叫法：电视剧 / 连续剧 / 剧集。
+  { family: 'drama', names: ['电视剧', '连续剧', '剧集'] },
+  { family: 'variety', names: ['综艺'] },
+  // 番剧是动漫父级的常见别名（如站点只写「番剧」而下面有「国产动漫」等）。
+  { family: 'anime', names: ['动漫', '番剧'] },
+]
 
 /**
- * 把站点返回的分类列表按名称分组为父 → 子两级。
+ * 电影细分类：动作片 / 喜剧片 / 科幻片 / 剧情片…
+ * 必须整名匹配「xx片」，避免把「微电影」「系列电影」「纪录片」这类独立栏目错当成子分类。
+ */
+const MOVIE_GENRE_RE =
+  /^(动作|喜剧|爱情|科幻|恐怖|剧情|战争|灾难|悬疑|犯罪|奇幻|武侠|古装|歌舞|冒险|惊悚|家庭|历史|短片|同性|伦理|邵氏|纪实|音乐|运动|西部|丧尸)片$/
+
+/**
+ * 电视剧细分类：地区 + 剧（国产剧 / 港剧 / 韩剧 / 欧美剧 / 日本剧…）。
+ * 必须整名匹配，不能写成「以剧结尾」——「漫剧」「短剧」「热播剧」都是独立分类。
+ */
+const DRAMA_REGION_RE =
+  /^(国产|大陆|内地|香港|港|台湾|台|港台|日本|日|韩国|韩|日韩|欧美|美国|美|英国|英|泰国|泰|海外|新马|新加坡|俄罗斯|法国|德国|印度|西班牙|土耳其|墨西哥|其他|其它)(剧|电视剧)$/
+
+/**
+ * 判断一个分类名是否是「明确的细分类」；返回它所属的家族，否则 null。
  *
- * 说明：
- * - 子分类顺序保持源返回顺序；
- * - 同一父分类内若出现重名分类，保留全部（id 可能不同，由调用方用 id+name 做 key）；
- * - 无法归类的分类归入「其他」组（组名显示为「其他」）。
+ * 只认命名上明确属于某类的细分类，宁可少归类也不乱归类：
+ * 认不出来的分类会作为独立一级标签平铺展示，不会消失。
  */
-export function groupCategories(cats: readonly SiteCategoryLike[]): CategoryGroup[] {
-  const byParent = new Map<string, SiteCategoryLike[]>()
-  for (const c of cats) {
-    const p = parentOf(c.name)
-    const list = byParent.get(p)
-    if (list) list.push(c)
-    else byParent.set(p, [c])
-  }
-  const groups: CategoryGroup[] = []
-  for (const p of PARENT_ORDER) {
-    const children = byParent.get(p)
-    if (!children || children.length === 0) continue
-    groups.push({
-      // 每个父分类一个稳定 key
-      key: `grp-${p}`,
-      label: p === '其他' ? '其他' : p,
-      children,
-    })
-  }
-  return groups
-}
-
-/**
- * 判断某分类是否属于某个父分组（用于高亮当前分类所在的分组）。
- */
-export function groupHasCategory(group: CategoryGroup, catId: string): boolean {
-  return group.children.some((c) => c.id === catId)
-}
-
-/**
- * 某分组是否「只有一个子分类且名字和父分类相同」——即父分类本身就是源里的
- * 真实分类（如「纪录片」「短剧」常常直接就是一个分类），点击父分类可直达。
- */
-export function directChildOf(group: CategoryGroup): SiteCategoryLike | null {
-  if (group.children.length === 1) {
-    const c = group.children[0]
-    if (c.name.trim() === group.label.trim()) return c
+function familyOfChild(name: string): string | null {
+  const n = (name || '').trim()
+  if (!n) return null
+  // 父分类的别名本身（电影/电视剧/连续剧/剧集/综艺/动漫/番剧…）只能当一级标签，
+  // 不能再被当成某个父分类的子分类（防止同名栏目被吞进 children）。
+  if (PARENT_FAMILIES.some((f) => f.names.includes(n))) return null
+  if (MOVIE_GENRE_RE.test(n)) return 'movie'
+  if (DRAMA_REGION_RE.test(n)) return 'drama'
+  // 大陆综艺 / 港台综艺 / 日韩综艺…（「综艺」本身上面已排除）
+  if (n.includes('综艺')) return 'variety'
+  // 国产动漫 / 日韩动漫 / 欧美动漫 / 香港动漫…（或独立的「动画片」栏目）。
+  // 只认「[地区]动漫」这种整名，避免把「动漫剧情」这类独立栏目吞掉。
+  if (/^(国产|大陆|内地|港台|香港|台湾|日本|日韩|韩国|欧美|美国|海外|其他|其它)?(动漫|动画片)$/.test(n)) {
+    return 'anime'
   }
   return null
+}
+
+/**
+ * 把站点返回的分类列表整理为可渲染的一级标签。
+ *
+ * - 有真实父分类的家族：父分类成为一级标签（带 children），其细分类收进 children；
+ * - 其余分类：各自成为一个独立一级标签（children 为空），顺序与源返回一致；
+ * - 父分类必须有非空 id 才具备分组资格；否则它和它的细分类都按平铺处理；
+ * - 子分类顺序、分类原名、重名条目全部保留（调用方用带下标的 key 区分）。
+ */
+export function groupCategories(cats: readonly SiteCategoryLike[]): CategoryGroup[] {
+  // 1) 找出站点里真实存在、且有可用 id 的父分类（每个家族只选一个）。
+  const anchorIndex = new Map<string, number>()
+  for (const { family, names } of PARENT_FAMILIES) {
+    for (const wanted of names) {
+      const idx = cats.findIndex(
+        (c) => (c.name || '').trim() === wanted && (c.id || '').trim() !== '',
+      )
+      if (idx >= 0) {
+        anchorIndex.set(family, idx)
+        break
+      }
+    }
+  }
+
+  // 2) 先为每个真实父分类建好分组对象，保证子分类无论排在父分类前还是后都能挂上。
+  const groupsByIndex = new Map<number, CategoryGroup>()
+  const groupByFamily = new Map<string, CategoryGroup>()
+  for (const [family, idx] of anchorIndex) {
+    const parent = cats[idx]
+    const group: CategoryGroup = {
+      key: `cat-${idx}-${parent.id || parent.name}`,
+      label: parent.name.trim() || parent.name,
+      parent,
+      children: [],
+    }
+    groupsByIndex.set(idx, group)
+    groupByFamily.set(family, group)
+  }
+
+  // 3) 按源返回顺序遍历：父分类占一个一级位置；可归属的细分类只进 children；
+  //    其余全部作为独立一级标签，原样保留。
+  const result: CategoryGroup[] = []
+  cats.forEach((c, idx) => {
+    const ownGroup = groupsByIndex.get(idx)
+    if (ownGroup) {
+      result.push(ownGroup)
+      return
+    }
+    const family = familyOfChild(c.name)
+    const target = family ? groupByFamily.get(family) : undefined
+    if (target) {
+      target.children.push(c)
+      return
+    }
+    result.push({
+      key: `cat-${idx}-${c.id || c.name}`,
+      label: c.name.trim() || c.name,
+      parent: c,
+      children: [],
+    })
+  })
+  return result
+}
+
+/**
+ * 当前分类是否属于某个一级标签（父分类本身或它的任意子分类）。
+ * 用于一级标签的高亮。
+ */
+export function groupHasCategory(group: CategoryGroup, catId: string): boolean {
+  if (!catId) return false
+  return group.parent.id === catId || group.children.some((c) => c.id === catId)
+}
+
+/** 某分组是否带子分类（点击一级标签时除了切分类，还要展开/收起子分类行）。 */
+export function hasChildCategories(group: CategoryGroup): boolean {
+  return group.children.length > 0
 }

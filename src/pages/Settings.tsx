@@ -692,7 +692,11 @@ function AboutPanel({ toast }: { toast: PushToast }) {
               <div className="about__notes-title">本次更新内容（v{update.hasUpdate && update.latest ? update.latest.replace(/^v/i, '') : update.current}）</div>
               <ul className="about__notes-list">
                 {update.notes.map((n, i) => (
-                  <li key={i}>{n}</li>
+                  <li key={i}>
+                    {/* 序号自己渲染：源数据只放正文，编号随条目数变化，不会和正文里的「1.」打架 */}
+                    <span className="about__notes-no">{i + 1}.</span>
+                    <span>{n}</span>
+                  </li>
                 ))}
               </ul>
             </div>

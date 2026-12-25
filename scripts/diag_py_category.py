@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""诊断「黄色仓库」源的分类接口为什么返回 0 条。"""
+"""诊断某个 py 源的分类接口为什么返回 0 条。"""
 import gzip
 import re
 import sys

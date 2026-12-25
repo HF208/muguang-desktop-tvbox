@@ -485,7 +485,7 @@ class Host:
         源头声明的 capabilities 里往往不包含它们，直接用 capabilities
         拦截会把本来能用的源判死。这类操作靠 try 循环自己判断有没有实现。
 
-        ## 空壳自动重载（2026-12-23，修「黄色仓库等 py 源显示不稳定」）
+        ## 空壳自动重载（2026-12-23，修「部分 py 源显示不稳定」）
 
         远程 py 源在 `__init` 时若下载失败（TLS 握手偶发被重置、超时），
         之前会永久得到一个 capabilities=[] 的空壳；之后所有 home/category/
@@ -554,9 +554,9 @@ class Host:
             LOG.error("homeContent failed: %s: %s", type(exc).__name__, exc)
             return {"list": []}
 
-        # ## 首页列表补全（2026-12-23，修「黄色仓库等源首页 0 条」）
+        # ## 首页列表补全（2026-12-23，修「部分 py 源首页 0 条」）
         #
-        # 很多 TVBox py 源（实测黄色仓库）的 homeContent 只返回 class 分类，
+        # 很多 TVBox py 源的 homeContent 只返回 class 分类，
         # 首页视频列表由**另一个方法** `homeVideoContent` 提供（TVBox 标准约定）。
         # 之前宿主只调 homeContent → list 为空 → 点播页显示「0 条、8 个分类」。
         # 现在：homeContent 返回的 list 为空时，再尝试 homeVideoContent / homeVideos，

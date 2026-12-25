@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""探测「黄色仓库」源的实际可用域名。
+"""探测某个 py 源的实际可用域名。
 
 源内部逻辑：`{baseUrl}/api.php/provide/vod/?ac=videolist&t=7&pg=1`
 返回 maccms JSON（含 list/total/pagecount）。

@@ -268,7 +268,7 @@ def _decode_body(raw: bytes, encoding: str = "") -> str:
 def _load_remote(api: str, spider: LoadedSpider, work_dir: str = "") -> LoadedSpider:
     """远程 py 源：下载源码到内存模块。
 
-    ## 为什么必须重试 + 本地缓存 + 宽松 SSL（2026-12-23 修「黄色仓库显示不稳定」）
+    ## 为什么必须重试 + 本地缓存 + 宽松 SSL（2026-12-23 修「部分 py 源显示不稳定」）
 
     之前的实现是「一次 urlopen，15s 超时，SSL 严格校验；失败只打一行日志、
     返回空 capabilities」。实测这条链路很脆弱：
@@ -276,7 +276,7 @@ def _load_remote(api: str, spider: LoadedSpider, work_dir: str = "") -> LoadedSp
         operation was aborted`）或超时；
       - 一次失败后本进程的 spider 永久是空壳（capabilities=[]），
         之后 home/category/search/detail/play 全回 UNSUPPORTED 或空列表，
-        用户看到的就是「黄色仓库时好时坏、首页 0 条、分类 0 条」。
+        用户看到的就是「该源时好时坏、首页 0 条、分类 0 条」。
     现在：
       1. 最多尝试 4 次（间隔 0.4/0.8/1.2s），每次 20s 超时；
       2. 首次用系统默认 SSL；握手类错误自动改用不校验证书的 context 再试

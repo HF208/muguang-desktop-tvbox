@@ -117,6 +117,7 @@ pub fn parse_search_json(v: &serde_json::Value) -> Vec<Item> {
             pic,
             remarks,
             year,
+            tag: None,
         });
     }
     out

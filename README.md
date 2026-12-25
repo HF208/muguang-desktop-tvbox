@@ -51,9 +51,15 @@ Windows 10/11 桌面影音聚合中心 · Tauri 2 + Rust 内核 + WebView2 大�
 <th>MD5 校验</th>
 </tr>
 <tr>
-<td><b>v0.2.0</b>（最新）</td>
+<td><b>v0.2.1</b>（最新）</td>
+<td><a href="https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.1/muguang-v0.2.1.7z">muguang-v0.2.1.7z</a></td>
+<td><b>207.6 MB</b>（整卷）</td>
+<td><code>5CAD3C916B8F4E5B46DDF4E44F30A930</code></td>
+</tr>
+<tr>
+<td>v0.2.0（旧版）</td>
 <td><a href="https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.0/muguang-v0.2.0.7z">muguang-v0.2.0.7z</a></td>
-<td><b>215.3 MB</b>（整卷）</td>
+<td>215.3 MB（整卷）</td>
 <td><code>E59EED12ED3157C7942A29EE796B26E4</code></td>
 </tr>
 <tr>
@@ -72,7 +78,7 @@ Windows 10/11 桌面影音聚合中心 · Tauri 2 + Rust 内核 + WebView2 大�
 
 <div align="center">
 
-[![下载 v0.2.0](https://img.shields.io/badge/⬇_下载-muguang--v0.2.0.7z-4f8cff?style=for-the-badge)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.0/muguang-v0.2.0.7z)
+[![下载 v0.2.1](https://img.shields.io/badge/⬇_下载-muguang--v0.2.1.7z-4f8cff?style=for-the-badge)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.1/muguang-v0.2.1.7z)
 
 </div>
 
@@ -81,7 +87,7 @@ Windows 10/11 桌面影音聚合中心 · Tauri 2 + Rust 内核 + WebView2 大�
 > Windows，需先安装 [7-Zip](https://www.7-zip.org/)。
 
 ```diff
-+ 1. 下载 muguang-v0.2.0.7z
++ 1. 下载 muguang-v0.2.1.7z
 + 2. 右键 → 7-Zip → 解压到任意目录
 + 3. 双击 暮光.exe 即可运行（便携版，无需安装）
 ```
@@ -175,6 +181,51 @@ udp/rtp → 本地 HTTP，频道健康探测，XMLTV 时区归一。
 ## 🆕 更新内容
 
 <details open>
+<summary><b>v0.2.1</b> · 2026/12/25 · 9 项修复与新增</summary>
+
+<br />
+
+**1. 网盘站点修复（重要）**
+
+订阅里的网盘站点（夸克 / UC / 百度 / 123 云盘 …）以前点进去打不开、没有选集。根因是宿主把网盘源的 JSON 复合 id 按逗号拆成多段交给详情接口，源直接抛 `JSONException`；现已按单条结构化 id 传递，详情与播放恢复正常。
+
+**2. 网盘站点支持进文件夹**
+
+网盘源不是影片目录而是文件夹浏览器。列表现在区分「文件夹 / 文件」：点文件夹进入下一层，顶部有「返回上一级」；从播放页返回后仍停在原目录。文件夹不再被当成影片去打开空详情页。
+
+**3. 网盘凭据自愈**
+
+启动时、以及每次调用网盘源之前，都会把「网盘」面板里已登录的账号落成源需要的 cookie 文件（`%TEMP%\tvbox-ext\TVBox\`）。临时目录被系统清理后自动补齐，不再出现「明明登录了却提示未登录」。
+
+**4. 点播分类：不强制造父分类**
+
+只有子分类、没有父分类的站点不再被硬套「电影 / 动漫 / 其他」父级，站点返回的分类原样平铺，每个都能直接点开。
+
+**5. 搜索：切换订阅后按新订阅重新搜索**
+
+不再显示上一个订阅的结果，迟到的旧订阅结果会按请求序号丢弃。
+
+**6. 订阅：支持导入本地 py / js 脚本源**
+
+订阅页新增「本地脚本源」区块，可选文件夹递归扫描 `.py` / `.js` / `.mjs`，也可直接多选脚本文件；本地源随订阅切换保留。
+
+**7. 直播：本地文件源与自然序**
+
+直播源支持选择本地文件（m3u / m3u8 / txt）；频道按自然序排列（`CCTV-2` 排在 `CCTV-10` 前，中文按拼音）；内置内核解码失败自动切 mpv，覆盖本地视频 / 点播 / 直播。
+
+**8. 本地视频：中文路径与内核切换**
+
+修复中文路径本地视频无法播放（按 UTF-8 字节编码并保留盘符冒号）；mpv 与内置内核切换时本地路径双向归一化（`asset://` ↔ `file://`），切换后从原进度接着播。
+
+**9. 界面细节**
+
+分页「上一页 / 下一页 / 首页 / 跳转」按钮恢复手型光标；网盘文件夹卡片加「文件夹」标识；「检查更新」的更新要点改为带序号列表。
+
+> 本版安装包仍为**空壳包**：不含任何订阅、网盘账号、观看历史与缓存。
+
+</details>
+
+<details>
 <summary><b>v0.2.0</b> · 2026/12/24 · 10 项修复与新增</summary>
 
 <br />

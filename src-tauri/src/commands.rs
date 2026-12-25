@@ -902,6 +902,8 @@ pub async fn site_home(
     site_key: String,
 ) -> Result<SiteHomePage> {
     let started = crate::runtime::sidecar::now_ms();
+    // 网盘类源：调用前确保 cookie 文件在位（%TEMP% 被清理后自动补齐）
+    crate::commands_pan::ensure_pan_credentials(state.inner(), &site_key).await;
     let rt = state.pool.acquire(&site_key).await?;
     let raw = rt.home().await;
     let elapsed = (crate::runtime::sidecar::now_ms() - started) as u64;
@@ -989,6 +991,8 @@ pub async fn site_category(
     page: u32,
 ) -> Result<SearchPage> {
     let started = crate::runtime::sidecar::now_ms();
+    // 网盘类源：调用前确保 cookie 文件在位（%TEMP% 被清理后自动补齐）
+    crate::commands_pan::ensure_pan_credentials(state.inner(), &site_key).await;
     let rt = state.pool.acquire(&site_key).await?;
     let raw = rt.category(&tid, page.max(1), false, &Default::default()).await;
     let elapsed = (crate::runtime::sidecar::now_ms() - started) as u64;
@@ -1075,6 +1079,9 @@ fn parse_vod_list(raw: &serde_json::Value) -> Vec<Item> {
                 pic: s(v, &["pic", "vod_pic", "vodPic"]),
                 remarks,
                 year: s(v, &["year", "vod_year", "vodYear"]),
+                // 网盘类源靠 `vod_tag` 区分「文件夹 / 文件」，必须透传，
+                // 否则文件夹会被当成影片去取详情，详情 0 集 → 点进去是空的。
+                tag: s(v, &["tag", "vod_tag", "vodTag"]),
             })
         })
         .collect()
@@ -1136,6 +1143,8 @@ pub async fn detail(
     }
 
     let started = crate::runtime::sidecar::now_ms();
+    // 网盘类源：调用前确保 cookie 文件在位（%TEMP% 被清理后自动补齐）
+    crate::commands_pan::ensure_pan_credentials(state.inner(), &site_key).await;
     let rt = state.pool.acquire(&site_key).await?;
     let res = rt.detail(&id).await;
     let elapsed = (crate::runtime::sidecar::now_ms() - started) as u64;
@@ -1452,6 +1461,8 @@ pub async fn play(
     }
 
     let started = crate::runtime::sidecar::now_ms();
+    // 网盘类源：调用前确保 cookie 文件在位（%TEMP% 被清理后自动补齐）
+    crate::commands_pan::ensure_pan_credentials(state.inner(), &site_key).await;
     let rt = state.pool.acquire(&site_key).await?;
     // ## flag 同时是 id
     //
@@ -2981,7 +2992,7 @@ pub struct AggFailed {
 /// 1. **防盗链**：豆瓣图床要 `Referer`，而 `<img src>` 发不出自定义头
 /// 2. **CORS**：图床不返回 CORS 头，WebView 的 `fetch()` 直接被拒
 /// 3. **自签名证书**：TVBox 源站常用 `https://1.2.3.4:8443/...` 这类地址，
-///    WebView2 会因证书不受信任而拒绝加载（实测「黄色仓库」的 20 张海报
+///    WebView2 会因证书不受信任而拒绝加载（实测某 py 源的 20 张海报
 ///    全因此显示空白，而 curl 取是 200 正常）
 ///
 /// 所以统一在 Rust 侧取图、转 base64。返回的字符串直接喂 `<img src>`。
@@ -4668,13 +4679,15 @@ pub struct UpdateInfo {
 ///
 /// 只在编译期常量里，不走网络：GitHub 被限流/离线时也能看到「这版改了什么」。
 pub const RELEASE_NOTES: &[&str] = &[
-    "网盘：宿主侧免转存直连云播（夸克 / UC 官方 file/download；百度 fty 签名 share/list→dlink 直连，受限时如实提示改用原画），登录态 Cookie 启动时自动恢复，网盘账号面板升级",
-    "播放器：默认 mpv 内核 + 内嵌子窗口；mpv 弹幕改为整集 ASS 字幕轨（横向滚动、分轨防重叠）",
-    "性能：调优 mpv 渲染参数，修复 4K 片源片头一卡一卡",
-    "控制条：进度条拖动实时同步（内置 / mpv 两端内核）；切换下一集时长与进度正确刷新",
-    "窗口：最小化后不再被启动兜底逻辑拉回；内核切换改为图标 + 浮层选择 mpv / 内置",
-    "源适配：历史续播带线路名与请求头；搜索按当前订阅作用域；详情页 / 选集布局修复",
-    "界面：全局视觉升级（影院深色 + 蓝紫 / 青蓝强调），侧边栏、标题栏、关于页改版，新增网盘独立页面",
+    "网盘站点修复（重要）：订阅里的网盘站点（夸克 / UC / 百度 / 123 云盘 等）以前点进去打不开、没有选集。根因是宿主把网盘源的 JSON 复合 id 按逗号拆成多段交给详情接口，源直接抛异常；现已按单条结构化 id 传递，详情与播放恢复正常",
+    "网盘站点支持进文件夹：列表区分「文件夹 / 文件」，点文件夹进入下一层，顶部有「返回上一级」；从播放页返回后仍停在原目录，文件夹不再被当成影片打开空详情页",
+    "网盘凭据自愈：启动时、以及每次调用网盘源之前，都会把「网盘」面板里已登录的账号落成源需要的 cookie 文件；临时目录被系统清理后自动补齐，不再出现「明明登录了却提示未登录」",
+    "点播分类：只有子分类、没有父分类的站点不再强制造「电影 / 动漫 / 其他」父级，站点返回的分类原样平铺，每个都能直接点开",
+    "搜索：切换订阅后按新订阅重新搜索，不再显示上一个订阅的结果，迟到的旧订阅结果会被丢弃",
+    "订阅：支持导入本地 py / js 脚本源（选文件夹递归扫描，或直接多选脚本文件），随订阅切换保留",
+    "直播：支持选择本地文件作为直播源；频道按自然序排列（CCTV-2 排在 CCTV-10 前，中文按拼音）；新增直播源后自动填入路径",
+    "本地视频：修复中文路径无法播放；内置内核解码失败时自动切到 mpv，切换内核后从原进度接着播",
+    "界面：分页「上一页 / 下一页 / 首页 / 跳转」按钮恢复手型光标；网盘文件夹卡片加「文件夹」标识",
 ];
 
 /// 发布入口的序列化形态。

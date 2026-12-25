@@ -13,6 +13,14 @@ export interface Item {
   pic?: string
   remarks?: string
   year?: string
+  /**
+   * 源给的条目类型（TVBox 的 `vod_tag`）。
+   *
+   * 网盘类站点（夸克 / UC / 百度 / 123 云盘 …）列表里混着**文件夹**和**文件**，
+   * 靠这个字段区分：`folder` 表示还能继续进目录，`file` 才是能播的影片。
+   * 其它站点不返回该字段（undefined）。
+   */
+  tag?: string
 }
 
 export interface SearchPage {

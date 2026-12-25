@@ -614,6 +614,7 @@ mod tests {
             pic: None,
             remarks: None,
             year: None,
+            tag: None,
         }
     }
 

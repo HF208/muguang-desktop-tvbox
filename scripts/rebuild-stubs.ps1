@@ -1,4 +1,4 @@
-# rebuild-stubs.ps1 — 用 stubs-src 里的源码重建 runtime/jvm/stubs/stubs.jar
+﻿# rebuild-stubs.ps1 — 用 stubs-src 里的源码重建 runtime/jvm/stubs/stubs.jar
 #
 # 背景：整套 JVM runtime 资产（jvm/）体积大、不入库，由安装包提供；但其中
 # `dalvik.system.BaseDexClassLoader` 是「加固壳 dex 能不能加载」的关键，
@@ -35,12 +35,60 @@ try {
   & $javac -encoding UTF-8 -nowarn -cp $jar -d $work $src
   if ($LASTEXITCODE -ne 0) { throw "javac 失败" }
 
+  # ★ SpiderRunner（宿主侧 JAR 启动器，负责把 IPC 请求转成蛛蛛方法调用）
+  #   它依赖 gson / unidbg / native-bridge 等，所以单独算一条 classpath；
+  #   必须用 --release 8：与发布包里的字节码保持一致（major 52），
+  #   否则 Java 17 的 nestmate 优化会带来不同的 access$ 合成方法。
+  $runnerSrc = Join-Path $jvm 'stubs-src\SpiderRunner.java'
+  if (Test-Path $runnerSrc) {
+    $cp = @(
+      (Join-Path $jvm 'stubs\android-shim.jar'),
+      (Join-Path $jvm 'stubs'),
+      $jar,
+      (Join-Path $jvm 'stubs\shell-shim.jar')
+    )
+    $cp += (Get-ChildItem (Join-Path $jvm 'libs') -Filter *.jar -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $cp += (Get-ChildItem (Join-Path $jvm 'native-bridge') -Filter *.jar -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    & $javac --release 8 -encoding UTF-8 -nowarn -cp ($cp -join ';') -d $work $runnerSrc
+    if ($LASTEXITCODE -ne 0) { throw "javac SpiderRunner 失败" }
+    Write-Host '[ok] 已编译 SpiderRunner（--release 8）'
+  } else {
+    Write-Host "跳过 SpiderRunner（源码不存在：$runnerSrc）"
+  }
+
   $patchClasses = @(
     'dalvik/system/BaseDexClassLoader.class',
-    'dalvik/system/BaseDexClassLoader$ChildFirstLoader.class'
+    'dalvik/system/BaseDexClassLoader$ChildFirstLoader.class',
+    'SpiderRunner.class',
+    'SpiderRunner$1.class',
+    'SpiderRunner$2.class',
+    'SpiderRunner$3.class',
+    'SpiderRunner$Env.class',
+    'SpiderRunner$SpiderPool.class',
+    'SpiderRunner$SpiderPool$Entry.class'
   )
   foreach ($c in $patchClasses) {
     if (-not (Test-Path (Join-Path $work $c))) { throw "缺少编译产物：$c" }
+  }
+
+  # SpiderRunner 还要同步一份「散类」到 stubs/ 目录：
+  # 宿主启动时的 classpath 是 android-shim.jar; stubs; stubs.jar，
+  # stubs/ 目录排在 stubs.jar 前面，只改 jar 会被旧的散类盖掉。
+  $runnerTargets = @()
+  if ($TargetDir) {
+    $runnerTargets += (Join-Path $TargetDir '')
+  } else {
+    $runnerTargets += (Join-Path $jvm 'stubs')
+    $t2 = Join-Path $root 'dist-lite\runtime\jvm\stubs'
+    if (Test-Path $t2) { $runnerTargets += $t2 }
+  }
+  foreach ($d in $runnerTargets) {
+    if (-not (Test-Path $d)) { continue }
+    foreach ($c in ($patchClasses | Where-Object { $_ -like 'SpiderRunner*' })) {
+      $leaf = Split-Path $c -Leaf
+      Copy-Item (Join-Path $work $c) (Join-Path $d $leaf) -Force
+    }
+    Write-Host "[ok] SpiderRunner 散类已写入 $d"
   }
 
   # 目标 jar：默认 dist-lite 与源码 runtime 各一份

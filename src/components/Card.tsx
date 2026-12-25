@@ -11,6 +11,14 @@ interface CardProps {
   /** 源给的备注，常形如「评分：8.7」「更新至第12集」 */
   remarks?: string
   year?: string
+  /**
+   * 源给的条目类型（TVBox 的 `vod_tag`）。
+   *
+   * 网盘类站点（夸克 / UC / 百度 / 123 云盘 …）会返回 `folder` / `file`：
+   * `folder` 的条目点了要**进目录**，不是开详情页 —— 详情页对文件夹只会返回 0 集。
+   * 这里用它换个「文件夹」角标，让用户一眼看出该点进去。
+   */
+  tag?: string
   onOpen: () => void
 }
 
@@ -68,7 +76,9 @@ function isScoreRemark(remarks?: string): boolean {
   return /评分|豆瓣|^\s*\d+(?:\.\d+)?\s*$/.test(remarks.trim())
 }
 
-export function Card({ id, name, pic, remarks, year, onOpen }: CardProps) {
+export function Card({ id, name, pic, remarks, year, tag, onOpen }: CardProps) {
+  /** 网盘源里的「文件夹」条目 */
+  const isFolder = tag === 'folder'
   const score = scoreOf(remarks)
   // 纯评分类备注：有分就显示左下角角标，没分（如「评分：0」）就整块不显示
   const showBadge = !score && !isScoreRemark(remarks)
@@ -81,20 +91,34 @@ export function Card({ id, name, pic, remarks, year, onOpen }: CardProps) {
    */
   const badge = shortRemarks(remarks)
   return (
-    <Focusable id={id} group="grid" className="card" onActivate={onOpen} ariaLabel={name}>
+    <Focusable
+      id={id}
+      group="grid"
+      className={isFolder ? 'card card--folder' : 'card'}
+      onActivate={onOpen}
+      ariaLabel={isFolder ? `${name}（文件夹）` : name}
+    >
       <div className="card__poster">
         <Poster src={pic} name={name} />
+        {/* 文件夹：网盘源的文件夹没有自己的封面，源给的是一张通用图，
+            光看海报分不清「能进」还是「能播」，这里补一个明确角标。 */}
+        {isFolder ? (
+          <span className="card__folder" aria-hidden="true">
+            <span className="card__folder-icon">📁</span>
+            <span className="card__folder-text">文件夹</span>
+          </span>
+        ) : null}
         {/* 评分：统一压在**左下角**红底白字，全站位置一致。
             带上「评分」两个字，避免用户把红底数字误认成集数/序号
             （之前只有「8.3」一个数字，含义并不自明）。 */}
-        {score ? (
+        {!isFolder && score ? (
           <span className="card__score">
             <span className="card__score-label">评分</span>
             {score}
           </span>
         ) : null}
         {/* 非评分类备注（更新至xx集）放顶部，不和评分抢位置 */}
-        {showBadge && badge ? <span className="card__badge">{badge}</span> : null}
+        {!isFolder && showBadge && badge ? <span className="card__badge">{badge}</span> : null}
       </div>
       <div className="card__meta">
         <span className="card__name u-ellipsis" title={name}>

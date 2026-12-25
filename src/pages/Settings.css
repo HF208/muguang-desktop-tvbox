@@ -301,7 +301,8 @@
 
 .about__notes-list {
   margin: 0;
-  padding-left: 1.1rem;
+  padding-left: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 0.22rem;
@@ -310,9 +311,21 @@
   color: var(--text-dim, var(--muted, #b8c0d0));
 }
 
+/* 序号（1. 2. 3. …）自己渲染，正文里不再重复写编号 */
 .about__notes-list li {
   margin: 0;
+  display: flex;
+  gap: 0.4rem;
   word-break: break-word;
+}
+
+.about__notes-no {
+  flex: none;
+  min-width: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: var(--text);
+  opacity: 0.85;
 }
 
 .about__mirror {
