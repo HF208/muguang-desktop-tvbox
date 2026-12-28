@@ -170,8 +170,8 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
           return next
         })
       } else {
-        // `merged` = 该豆瓣站已并入另一组豆瓣结果（同一数据源，不重复显示）。
-        // 它不是失败，不该出现在「未出结果的源」列表里。
+        // 兼容旧版后端的 `merged` 状态（曾被并入另一组豆瓣结果）。
+        // 新版聚合已不接入豆瓣站；它不是失败，仍从「未出结果的源」里过滤。
         if (g.status === 'merged') return
         setFailed((prev) => {
           if (prev.some((x) => x.siteKey === g.siteKey)) return prev
@@ -211,7 +211,7 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
       // 这次搜索已经被更新的搜索取代（用户很快又点了别的订阅）→ 直接丢掉旧结果
       if (seq !== runSeqRef.current) return
       setGroups(r.groups)
-      // `merged` 不是失败（已并入另一组豆瓣），过滤掉避免刷屏
+      // 兼容旧版后端返回的 `merged`；新版聚合已不接入豆瓣站
       setFailed(r.failed.filter((f) => f.status !== 'merged'))
       setElapsed(r.elapsedMs)
       // 记下「这份缓存属于哪个当前订阅」：之后切订阅再进来能据此发现缓存过期

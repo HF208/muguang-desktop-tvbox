@@ -701,26 +701,10 @@ impl ConfigStore {
                     s.player_type = crate::config::infer_default_player_type(&s.key, &s.name);
                 }
 
-                // ## 豆瓣类站点强制可搜
-                //
-                // 各订阅里的豆瓣站（`csp_Douban` / `csp_DoubanAmns` /
-                // `csp_NewDouBanGuard` / `csp_PianDan` …）几乎全部写着
-                // `searchable: false` —— 源作者的本意是「这些是榜单/主页
-                // 导航源，不参与搜索」。
-                //
-                // 但实际用起来，用户搜片时最想看到的就是豆瓣条目
-                // （评分、简介、海报齐全），没有它搜索结果页只有一堆
-                // 第三方站，体验很差。而且 `csp_Douban` 的
-                // `searchContent` 是实现了的，强制打开是安全的。
-                //
-                // 判据：`api` 里带 `douban`（不分大小写）。这样
-                // `csp_NewDouBanGuard` 之类也能命中。
-                if !s.searchable {
-                    let api_l = s.api.to_ascii_lowercase();
-                    if api_l.contains("douban") {
-                        s.searchable = true;
-                    }
-                }
+                // 不再把豆瓣类站点强制标成可搜：源作者写的 `searchable: false`
+                // 表示「榜单/主页导航源，不参与搜索」，保留原意。搜索聚合在
+                // commands::search_aggregate 与 aggregate::filter_search_targets
+                // 还会按 key/name 一律排除豆瓣/片单站点（含源自己声明可搜的）。
 
                 // 本订阅内已有同名站点：覆盖内容（配置里写重了）
                 if let Some(&i) = seen_in_sub.get(&s.key) {

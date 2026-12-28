@@ -4176,18 +4176,24 @@ pub async fn search_aggregate(
         scoped
     };
 
-    let sites: Vec<crate::model::Site> = scoped
+    let mut sites: Vec<crate::model::Site> = scoped
         .iter()
         .map(|s| s.to_site(crate::model::Health::Unknown))
         .collect();
+    // 各订阅的豆瓣 / 片单站点是元数据导航源，不是可播片源：无论当前订阅、
+    // 指定订阅还是全部订阅，都不允许进入搜索候选（aggregate 内部还会再兜底）。
+    let before_meta_filter = sites.len();
+    sites.retain(|s| !crate::douban_search::is_douban_meta(&s.key, &s.name));
+    let skipped_meta = before_meta_filter - sites.len();
     // 诊断：作用域里到底有多少站点、其中多少标了可搜
     // （「搜索结果 0 条」时这条日志能立刻区分是作用域空了还是被过滤了）
     let searchable_cnt = sites.iter().filter(|s| s.searchable).count();
     state.logger.info(
         "search",
         &format!(
-            "作用域 {scope_label}：合并站点 {} 个，其中可用 {} 个",
-            sites.len(),
+            "作用域 {scope_label}：合并站点 {} 个（排除豆瓣/片单元数据站点 {} 个），其中可用 {} 个",
+            before_meta_filter,
+            skipped_meta,
             searchable_cnt
         ),
     );
@@ -4776,7 +4782,7 @@ pub struct UpdateInfo {
 ///
 /// 只在编译期常量里，不走网络：GitHub 被限流/离线时也能看到「这版改了什么」。
 pub const RELEASE_NOTES: &[&str] = &[
-    "直播播放页新增换台面板：控制条「换台」按钮打开频道面板，支持上一台 / 下一台、分组筛选、频道搜索与一键换台，当前频道高亮；换台复用当前播放内核并记住上次频道，点播页面不显示该入口、不受影响",
+    "聚合搜索不再接入各订阅的豆瓣 / 片单站点：当前订阅、指定订阅与全部订阅均排除豆瓣元数据源，不发起搜索、不出现在结果分组与失败列表；自动换源同步跳过，内置豆瓣首页推荐不受影响",
 ];
 
 /// 发布入口的序列化形态。

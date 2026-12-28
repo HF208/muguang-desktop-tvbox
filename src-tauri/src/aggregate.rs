@@ -81,6 +81,24 @@ pub struct AggregatedResult {
     pub elapsed_ms: u64,
 }
 
+/// 选出真正允许进入聚合搜索的源。
+///
+/// 除源自身声明 `searchable`、未永久损坏外，**一律排除各订阅里的豆瓣 / 片单
+/// 元数据源**：它们只提供榜单、评分与简介，不是可播片源，搜索结果页不接入。
+/// `commands::search_aggregate` 在传入前已按同一判据剔除；这里再兜底，保证
+/// 复用 `search_all` 的自动换源等入口也不会把豆瓣站当成搜索目标。
+pub(crate) fn filter_search_targets(sites: Vec<Site>) -> Vec<Site> {
+    sites
+        .into_iter()
+        .filter(|s| s.searchable)
+        // 跳过已被判定为「永久损坏」的站点（StackOverflowError 类）。
+        // 它们每次都会超时/报错，纯粹拖慢搜索。
+        .filter(|s| !crate::adfilter::is_broken(&s.key))
+        // 各订阅的豆瓣 / 片单站点：不出现在聚合搜索目标、结果与失败列表里。
+        .filter(|s| !crate::douban_search::is_douban_meta(&s.key, &s.name))
+        .collect()
+}
+
 /// 对所有可搜索的源并发执行搜索。
 ///
 /// `quick` 传给源表示「只要快速结果」（部分源支持跳过详情页探测，能快数倍）。
@@ -100,14 +118,8 @@ where
 {
     let started = Instant::now();
 
-    // 只搜支持搜索的源
-    let mut targets: Vec<Site> = sites
-        .into_iter()
-        .filter(|s| s.searchable)
-        // 跳过已被判定为「永久损坏」的站点（StackOverflowError 类）。
-        // 它们每次都会超时/报错，纯粹拖慢搜索。
-        .filter(|s| !crate::adfilter::is_broken(&s.key))
-        .collect();
+    // 只搜真正可播的源；各订阅的豆瓣 / 片单元数据源在此彻底排除。
+    let mut targets: Vec<Site> = filter_search_targets(sites);
 
     /**
      * 按「预期出结果的速度」排序。
@@ -144,41 +156,10 @@ where
             crate::model::Health::Dead => 3,
         }
     };
-    /**
-     * 豆瓣 / 片单这类「元数据源」必须排在所有档之前。
-     *
-     * ## 为什么
-     *
-     * 它们是 jar 源，按 `kind_rank` 会排到 3（最后）。而全局 JVM 上限
-     * 只有 4 个、整体超时 40 秒 —— 前面上百个 py/js/drpy 源会把
-     * 名额和预算全部吃光，**jar 源永远轮不到执行**。
-     *
-     * 实测：摸鱼儿的 `🌕️┆片单┆精选`（`csp_PianDan`，key=`Douban`）
-     * `searchable=true` 却从未出现在日志里，搜索结果页也就没有豆瓣条目。
-     *
-     * 而用户搜片时最想看到的恰恰是豆瓣那条（评分/简介/海报齐全）。
-     * 所以这两类给最高优先级。
-     *
-     * 注：`Site` 结构里没有 `api` 字段（那是 `SourceSpec` 的），
-     * 所以这里按 key / 显示名认。实测各订阅的豆瓣/片单：
-     *   · 摸鱼儿  key=`Douban`  name=`🌕️┆片单┆精选`
-     *   · 潇洒    key=`豆瓣`    name=`豆瓣 • 首页`
-     *   · 王二小  key=`Douban`  name=`🐮【免费分享】🐮`
-     */
-    let is_meta = |s: &Site| -> bool {
-        let key = s.key.to_ascii_lowercase();
-        let name = s.name.to_ascii_lowercase();
-        key.contains("douban")
-            || key.contains("豆瓣")
-            || name.contains("douban")
-            || name.contains("豆瓣")
-            || name.contains("片单")
-    };
     targets.sort_by(|a, b| {
-        // 元数据源（豆瓣/片单）第一优先；已知「慢且空」的源排最后（不阻塞正常源）
-        is_meta(b)
-            .cmp(&is_meta(a))
-            .then_with(|| crate::adfilter::is_slow(&a.key).cmp(&crate::adfilter::is_slow(&b.key)))
+        // 已知「慢且空」的源排最后（不阻塞正常源）
+        crate::adfilter::is_slow(&a.key)
+            .cmp(&crate::adfilter::is_slow(&b.key))
             .then_with(|| health_rank(a).cmp(&health_rank(b)))
             .then_with(|| kind_rank(a).cmp(&kind_rank(b)))
     });
@@ -237,64 +218,10 @@ where
         .map(|s| (s.key.clone(), s.name.clone()))
         .collect();
 
-    // ## 元数据源（豆瓣/片单）先跑，且**单独一轮**
-    //
-    // 只靠排序还不够：JVM 上限只有 4，如果这 4 个名额正被几个慢的
-    // py/drpy 源占着，jar 类的豆瓣源仍会拿到「JVM 已达并发上限」而被跳过。
-    //
-    // 所以把它们拆成两批：先让元数据源跑完（它们通常 1~3 秒），
-    // 再启动其余源。这样无论 JVM 多紧张，豆瓣/片单一定有结果。
-    let (meta, rest): (Vec<Site>, Vec<Site>) = targets.into_iter().partition(|s| is_meta(s));
-
-    let mut collected_meta: Vec<SourceResult> = Vec::new();
-    // ★★ 2026-12-19（「豆瓣出不来」真因）：meta 源跑完必须记进 done_keys ★★
-    // 原实现只 push 到 collected_meta，没记 key。末尾「补 pending」遍历 all_targets
-    // 时看到豆瓣 key 不在 done_keys，又补一条 pending/空结果 —— 界面上豆瓣
-    // 明明搜到了，却同时显示「排队未轮到」，看起来像没出。这里补上登记。
+    // 已经返回过结果的源（含流式超时后仍在途的不能重复补 pending）。
     let mut done_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
-    /**
-     * ## 豆瓣类元数据源只保留**一组**
-     *
-     * 每个订阅都自带豆瓣站（王二小 `Douban`/`Doubanaaaa`、潇洒「豆瓣」、
-     * 摸鱼儿片单、嗷呜豆瓣…）。它们查的是**同一个豆瓣数据**，
-     * 走宿主兜底时更是同一个接口、同一份结果。
-     *
-     * 全放进去的后果：搜索结果页出现 4~5 个豆瓣分组，条目几乎一模一样，
-     * 把真正可播的站点结果挤到下面 —— 用户看到的就是「一堆豆瓣刷屏」。
-     *
-     * 所以第一个有结果的 meta 源胜出，其余标记为 `merged`（已并入），
-     * 既不显示成「排队未轮到」，也不重复占位。
-     */
-    let mut meta_done: Option<String> = None;
-    for site in meta {
-        // 已有 meta 源出了结果 → 后续豆瓣/片单一律跳过
-        if meta_done.is_some() {
-            let r = SourceResult {
-                site_key: site.key,
-                site_name: site.name,
-                items: Vec::new(),
-                status: "merged",
-                message: Some("已并入豆瓣结果（同一数据源，不重复显示）".into()),
-                elapsed_ms: 0,
-            };
-            done_keys.insert(r.site_key.clone());
-            collected_meta.push(r);
-            continue;
-        }
-        let pool = pool.clone();
-        let kw = keyword.clone();
-        let r = search_one(pool, site, kw, quick).await;
-        if let Some(cb) = &on_result {
-            cb(&r);
-        }
-        if !r.items.is_empty() {
-            meta_done = Some(r.site_key.clone());
-        }
-        done_keys.insert(r.site_key.clone());
-        collected_meta.push(r);
-    }
 
-    for site in rest {
+    for site in targets {
         let pool = pool.clone();
         let sem = sem.clone();
         let kw = keyword.clone();
@@ -304,9 +231,8 @@ where
         });
     }
 
-    let mut collected: Vec<SourceResult> = collected_meta;
+    let mut collected: Vec<SourceResult> = Vec::new();
     let deadline = std::time::Duration::from_millis(GLOBAL_TIMEOUT_MS);
-    // done_keys 已在 meta 段声明并登记了 meta 源；这里不再重复声明。
 
     loop {
         let remaining = deadline.saturating_sub(started.elapsed());
@@ -458,34 +384,6 @@ async fn search_one(
     quick: bool,
 ) -> SourceResult {
     let started = Instant::now();
-
-    // ★★ 2026-12-19（用户要求「王二小豆瓣参与聚合搜索」）★★
-    //
-    // 豆瓣类元数据源（王二小 `csp_NewDouBanGuard` / 潇洒 `csp_Douban` /
-    // 摸鱼儿 `csp_PianDan` / 嗷呜 `csp_DoubanAmns`）只实现了首页与分类榜单，
-    // **没有可按关键词搜索的 searchContent**：
-    //   · 真实 NewDouBan 类只有 homeContent/categoryContent（javap 确认），
-    //     反射调 searchContent 返回空字符串；
-    //   · 王二小新 jar 的 wex 壳 JVM 还会在启动后 ~18 秒自行崩溃
-    //     （hs_err 帧 android.text.TextUtils.isEmpty，3 次复现、-Xint 同样），
-    //     之后该 JVM 上的所有站点都失联。
-    //
-    // 因此这里直接走宿主侧豆瓣搜索接口（douban_search::search）产出标准
-    // `msearch:<id>` 条目，不再 acquire 它的 JVM：既让豆瓣条目真正出现在
-    // 聚合结果页，又绕开了会崩溃的壳。条目形态与豆瓣首页一致，前端点开
-    // 这类条目会自动拿片名去其它站点换源。
-    if crate::douban_search::is_douban_meta(&site.key, &site.name) {
-        let items = crate::douban_search::search(&keyword).await;
-        let elapsed = started.elapsed().as_millis() as u64;
-        return SourceResult {
-            site_key: site.key,
-            site_name: site.name,
-            status: if items.is_empty() { "empty" } else { "ok" },
-            items,
-            message: None,
-            elapsed_ms: elapsed,
-        };
-    }
 
     let rt = match pool.acquire(&site.key).await {
         Ok(rt) => rt,
@@ -742,5 +640,61 @@ mod tests {
                 .then(a.elapsed_ms.cmp(&b.elapsed_ms))
         });
         assert_eq!(groups[0].site_key, "b", "命中多的源应排前面");
+    }
+
+    #[test]
+    fn 聚合搜索目标排除各订阅豆瓣与片单站点() {
+        use crate::model::RuntimeKind;
+        let mut metas = vec![
+            site("Douban", RuntimeKind::Jar),
+            site("Doubanaaaa", RuntimeKind::Jar),
+            site("豆瓣", RuntimeKind::Jar),
+            site("nodejs_douban_hot", RuntimeKind::Catpaw),
+            site("nodejs_douban", RuntimeKind::Catpaw),
+            site("豆瓣预告", RuntimeKind::Jar),
+        ];
+        // 显示名含关键词但 key 不含（片单 / 带豆瓣字样的显示名）
+        metas[0].name = "🐮【免费分享】🐮".into();
+        metas[1].name = "🐮【更新日期】🐮".into();
+        metas[2].name = "潇洒 • 首页".into();
+        metas[3].name = "🔥潇洒·推荐".into();
+        metas[4].name = "豆瓣|首页".into();
+        metas[5].name = "豆瓣预告".into();
+        // key 不含关键词、仅显示名命中的豆瓣 / 片单站点
+        metas.push({
+            let mut s = site("推荐榜单", RuntimeKind::Cms);
+            s.name = "豆瓣精选".into();
+            s
+        });
+        metas.push({
+            let mut s = site("精选站", RuntimeKind::Cms);
+            s.name = "片单合集".into();
+            s
+        });
+        // 即使源自己声明可搜、甚至不是 jar，也必须排除
+        for s in metas.iter_mut() {
+            s.searchable = true;
+        }
+        let mut danpin = site("Douban#2", RuntimeKind::Jar);
+        danpin.name = "🌕️┆片单┆精选".into();
+        danpin.searchable = true;
+        metas.push(danpin);
+
+        let mut normal = site("花卷", RuntimeKind::Cms);
+        normal.name = "💓花卷┃4K💓".into();
+        normal.searchable = true;
+        let mut not_searchable = site("未声明可搜", RuntimeKind::Cms);
+        not_searchable.name = "普通站点".into();
+        not_searchable.searchable = false;
+
+        let mut input = metas.clone();
+        input.push(normal);
+        input.push(not_searchable);
+        let kept = filter_search_targets(input);
+        let keys: Vec<&str> = kept.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys, vec!["花卷"], "只保留真正可搜的非豆瓣站点");
+        assert!(kept
+            .iter()
+            .all(|s| !crate::douban_search::is_douban_meta(&s.key, &s.name)));
     }
 }

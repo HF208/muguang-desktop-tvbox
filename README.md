@@ -29,12 +29,12 @@
 
 <div align="center">
 
-[![下载 v0.2.5](https://img.shields.io/badge/⬇_下载_v0.2.5-muguang--v0.2.5.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.5/muguang-v0.2.5.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
+[![下载 v0.2.6](https://img.shields.io/badge/⬇_下载_v0.2.6-muguang--v0.2.6.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.6/muguang-v0.2.6.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
 
 <br />
 
-**最新版本 v0.2.5** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
-MD5 校验：`226F45E67521D21608F1E94E50A78E46`
+**最新版本 v0.2.6** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
+MD5 校验：`937040F7144B5F3D7939A221669EB6D9`
 
 </div>
 
@@ -47,7 +47,7 @@ MD5 校验：`226F45E67521D21608F1E94E50A78E46`
 > Windows，需先安装 [7-Zip](https://www.7-zip.org/)。
 
 ```diff
-+ 1. 下载 muguang-v0.2.5.7z
++ 1. 下载 muguang-v0.2.6.7z
 + 2. 右键 → 7-Zip → 解压到任意目录
 + 3. 双击 暮光.exe 即可运行（便携版，无需安装）
 ```
@@ -70,7 +70,8 @@ MD5 校验：`226F45E67521D21608F1E94E50A78E46`
 
 | 版本 | 安装包 | 体积 | MD5 |
 |:---:|:---|:---:|:---:|
-| **v0.2.5（最新）** | [muguang-v0.2.5.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.5/muguang-v0.2.5.7z) | 207.6 MB | `226F45E67521D21608F1E94E50A78E46` |
+| **v0.2.6（最新）** | [muguang-v0.2.6.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.6/muguang-v0.2.6.7z) | 207.6 MB | `937040F7144B5F3D7939A221669EB6D9` |
+| v0.2.5 | [muguang-v0.2.5.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.5/muguang-v0.2.5.7z) | 207.6 MB | `226F45E67521D21608F1E94E50A78E46` |
 | v0.2.4 | [muguang-v0.2.4.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.4/muguang-v0.2.4.7z) | 207.6 MB | `F662EADA2173672F0DE5B83EA5CB66FE` |
 | v0.2.3 | [muguang-v0.2.3.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.3/muguang-v0.2.3.7z) | 207.6 MB | `CEE664EB25FDC8ED3DDDCC6C60D1C456` |
 | v0.2.2 | [muguang-v0.2.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.2/muguang-v0.2.2.7z) | 207.6 MB | `641DA1920464F32A575EAA3BBF541DD5` |
@@ -144,7 +145,7 @@ MD5 校验：`226F45E67521D21608F1E94E50A78E46`
 
 **全并发 · 跨源去重 · 订阅 A/B 回滚**
 
-单源独立超时、失败可解释，同名结果归一化去重；订阅只有在解析成功且至少 1 个可用源时才提交，否则静默回滚。
+单源独立超时、失败可解释，同名结果归一化去重；只搜索真正可播的视频源，各订阅的豆瓣 / 片单站点不会进入搜索结果。订阅只有在解析成功且至少 1 个可用源时才提交，否则静默回滚。
 
 </td>
 </tr>
@@ -175,7 +176,21 @@ MD5 校验：`226F45E67521D21608F1E94E50A78E46`
 ## 🆕 更新日志
 
 <details open>
-<summary><b>v0.2.5</b> · 2026/12/28 · 最新发布 · 1 项新增功能</summary>
+<summary><b>v0.2.6</b> · 2026/12/28 · 最新发布 · 1 项修复与调整</summary>
+
+<br />
+
+**1. 聚合搜索不再接入各订阅的豆瓣站点**
+
+- **所有作用域统一排除**：当前订阅、指定订阅与「全部订阅」在构造搜索候选时都会剔除豆瓣 / 片单元数据站点；即使在「全部订阅」下，各订阅自带的豆瓣站也不会进入搜索。
+- **彻底出清**：被排除的站点不参与搜索请求、不占用并发与超时预算，也不会出现在结果分组或「未出结果的源」失败列表中；同时取消旧版把豆瓣站强制标成可搜的规则，并保留源作者原本的 `searchable` 设置。
+- **自动换源同步过滤**：自动换源复用同一套搜索候选过滤，不会再把豆瓣元数据条目当成换源候选或挤占真正可播的候选名额。
+- **保留首页发现**：内置豆瓣首页推荐与订阅元数据站点仍可用于点播页的发现 / 榜单导航；本次只禁止其接入搜索聚合。
+
+</details>
+
+<details>
+<summary><b>v0.2.5</b> · 2026/12/28 · 1 项新增功能</summary>
 
 <br />
 
@@ -395,7 +410,7 @@ flowchart LR
 | 频道健康探测（并发 8 路，只读 32KB） | ✅ | `src-tauri/src/live/probe.rs` |
 | **EPG**（XMLTV 解析 + 时区归一 + 正在播 / 接下来） | ✅ | `src-tauri/src/live/epg.rs` |
 | **播放历史与进度记忆**（断点续播 + 接着看） | ✅ | `src-tauri/src/history.rs` |
-| **多源聚合搜索**（全并发，谁有出谁） | ✅ | `src-tauri/src/aggregate.rs` |
+| **多源聚合搜索**（全并发，谁有出谁；排除各订阅豆瓣 / 片单站点） | ✅ | `src-tauri/src/aggregate.rs`、`src-tauri/src/commands.rs` |
 | 订阅解析（json / md5 / html / txt + GBK + A/B 回滚） | ✅ | `src-tauri/src/config/` |
 | **网盘直连与凭据自愈**（夸克 / UC / 百度） | ✅ | `src-tauri/src/pandrive.rs`、`pan_cloud.rs`、`commands_pan.rs` |
 | **弹幕**：内置内核弹幕层 + mpv 整集 ASS 字幕轨 | ✅ | `src-tauri/src/danmaku.rs`、`src/lib/danmakuAss.ts` |
@@ -409,13 +424,14 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>✅ 验证状态（v0.2.5）</b></summary>
+<summary><b>✅ 验证状态（v0.2.6）</b></summary>
 
 <br />
 
 | 验证项 | 结果 |
 |:---|:---|
 | Rust release 构建 / TypeScript 严格模式 / Vite 生产构建 | ✅ 全部通过 |
+| 聚合搜索排除豆瓣 / 片单站点（当前订阅 / 指定订阅 / 全部订阅） | ✅ 目标过滤单元测试通过；实机搜索的目标数、结果与失败列表均无豆瓣站 |
 | 直播播放页换台面板（上一台/下一台/分组/搜索/换台） | ✅ 实测通过，换台复用当前内核并记住频道 |
 | 点播页面隔离 | ✅ 点播控制条无换台入口，换台面板不挂载、点播流程无改动 |
 | 本地 py 脚本（模块级 / class Spider / 同目录辅助模块） | ✅ 首页、分类、搜索、详情、播放全链路通过 |
@@ -506,7 +522,7 @@ MD5 只能防下载损坏，**防不了投毒**——攻击者把配置和 MD5 �
 
 <br />
 
-单源独立超时 8 秒、全局兜底 15 秒，总耗时约等于最慢的那个源；同时最多 5 个外部源并发，避免 40–120 MB/进程把内存打爆。每个源返回自己的状态（ok / timeout / empty / error），UI 能折叠显示「3 个源超时」。跨源同名结果归一化去掉标点与空格后去重，避免一屏重复卡片。
+单源独立超时 8 秒、全局兜底 15 秒，总耗时约等于最慢的那个源；同时最多 5 个外部源并发，避免 40–120 MB/进程把内存打爆。每个源返回自己的状态（ok / timeout / empty / error），UI 能折叠显示「3 个源超时」。跨源同名结果归一化去掉标点与空格后去重，避免一屏重复卡片。聚合搜索只接入真正可播的视频源：各订阅的豆瓣 / 片单元数据站（含源自己声明可搜的）在所有订阅作用域下都会被排除，不发起请求、不进入结果与失败列表；内置豆瓣首页推荐仍独立提供发现内容。
 
 </details>
 

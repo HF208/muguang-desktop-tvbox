@@ -659,10 +659,9 @@ pub async fn switch_candidates(
 
     let mut out = Vec::new();
     for g in &r.groups {
-        // ★ 2026-12-19：跳过豆瓣类元数据源（`msearch:` 条目）。
-        // 聚合搜索现在会为豆瓣站返回宿主侧的元数据条目（只有海报/评分，
-        // 没有剧集），它们绝不能当成「换源候选」——否则自动换源会跳到
-        // 一个 0 集的豆瓣详情页，还可能挤掉真正可播的候选（truncate(12)）。
+        // 聚合搜索已不接入各订阅的豆瓣 / 片单站；这里继续兜底跳过任何
+        // 元数据源或带 `msearch:` 标记的条目（只有海报/评分、没有剧集），
+        // 避免自动换源跳到 0 集详情页或挤掉真正可播的候选（truncate(12)）。
         if crate::douban_search::is_douban_meta(&g.site_key, &g.site_name)
             || g.items.iter().all(|it| it.id.starts_with("msearch:"))
         {
