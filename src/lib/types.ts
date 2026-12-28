@@ -3,7 +3,7 @@
 
 // 'cms' = 采集站（api 是 `api.php/provide/vod/` 这类 HTTP JSON 接口），
 // 由 Rust 侧 runtime/cms.rs 进程内实现，不需要任何脚本运行时。
-export type RuntimeKind = 'js' | 'py' | 'drpy' | 'jar' | 'builtin' | 'cms'
+export type RuntimeKind = 'js' | 'py' | 'drpy' | 'jar' | 'builtin' | 'cms' | 'catpaw'
 export type Health = 'unknown' | 'ok' | 'slow' | 'dead'
 export type SubFormat = 'json' | 'md5' | 'html' | 'txt' | 'encrypted' | 'unknown'
 

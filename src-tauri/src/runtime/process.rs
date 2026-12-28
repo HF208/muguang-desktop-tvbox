@@ -2791,8 +2791,8 @@ fn build_command(
             );
             (cfg.java.clone(), serve_args)
         }
-        // Builtin / Cms 不应走到这里（上层已用 is_process() / 专门分支拦掉）。
-        RuntimeKind::Builtin | RuntimeKind::Cms => {
+        // Builtin / Cms / Catpaw 不应走到这里（上层已用 is_process() / 专门分支拦掉）。
+        RuntimeKind::Builtin | RuntimeKind::Cms | RuntimeKind::Catpaw => {
             return Err(Error::Unsupported(format!(
                 "{} 不是进程外运行时",
                 spec.kind.as_str()

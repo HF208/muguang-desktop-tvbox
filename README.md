@@ -29,12 +29,12 @@
 
 <div align="center">
 
-[![下载 v0.2.2](https://img.shields.io/badge/⬇_下载_v0.2.2-muguang--v0.2.2.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.2/muguang-v0.2.2.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
+[![下载 v0.2.3](https://img.shields.io/badge/⬇_下载_v0.2.3-muguang--v0.2.3.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.3/muguang-v0.2.3.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
 
 <br />
 
-**最新版本 v0.2.2** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
-MD5 校验：`641DA1920464F32A575EAA3BBF541DD5`
+**最新版本 v0.2.3** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
+MD5 校验：`CEE664EB25FDC8ED3DDDCC6C60D1C456`
 
 </div>
 
@@ -47,7 +47,7 @@ MD5 校验：`641DA1920464F32A575EAA3BBF541DD5`
 > Windows，需先安装 [7-Zip](https://www.7-zip.org/)。
 
 ```diff
-+ 1. 下载 muguang-v0.2.2.7z
++ 1. 下载 muguang-v0.2.3.7z
 + 2. 右键 → 7-Zip → 解压到任意目录
 + 3. 双击 暮光.exe 即可运行（便携版，无需安装）
 ```
@@ -70,7 +70,8 @@ MD5 校验：`641DA1920464F32A575EAA3BBF541DD5`
 
 | 版本 | 安装包 | 体积 | MD5 |
 |:---:|:---|:---:|:---:|
-| **v0.2.2（最新）** | [muguang-v0.2.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.2/muguang-v0.2.2.7z) | 207.6 MB | `641DA1920464F32A575EAA3BBF541DD5` |
+| **v0.2.3（最新）** | [muguang-v0.2.3.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.3/muguang-v0.2.3.7z) | 207.6 MB | `CEE664EB25FDC8ED3DDDCC6C60D1C456` |
+| v0.2.2 | [muguang-v0.2.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.2/muguang-v0.2.2.7z) | 207.6 MB | `641DA1920464F32A575EAA3BBF541DD5` |
 | v0.2.1 | [muguang-v0.2.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.1/muguang-v0.2.1.7z) | 207.6 MB | `5CAD3C916B8F4E5B46DDF4E44F30A930` |
 | v0.2.0 | [muguang-v0.2.0.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.0/muguang-v0.2.0.7z) | 215.3 MB | `E59EED12ED3157C7942A29EE796B26E4` |
 | v0.1.2 | [muguang-v0.1.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.1.2/muguang-v0.1.2.7z) | 208.6 MB | `110E6CD65326832B97AF176990ABF7D3` |
@@ -172,7 +173,22 @@ MD5 校验：`641DA1920464F32A575EAA3BBF541DD5`
 ## 🆕 更新日志
 
 <details open>
-<summary><b>v0.2.2</b> · 2026/12/28 · 最新发布 · 2 项修复与调整</summary>
+<summary><b>v0.2.3</b> · 2026/12/28 · 最新发布 · 1 项新增适配</summary>
+
+<br />
+
+**1. 新增猫爪（Catpaw）JS 插件订阅支持（`.js.md5`）**
+
+可直接把猫爪源的 `.js.md5` 地址作为订阅添加。软件会自动下载去掉 `.md5` 后的真正 JS 脚本并校验 MD5；校验通过后启动按脚本复用的共享 Node 插件服务，读取 `/config` 把返回的全部站点接入点播、分类、搜索、详情与播放。
+
+- 同一个插件只保留一个本地服务进程（仅监听 `127.0.0.1`）；切换/删除订阅或退出应用时自动回收，再次使用时按需重启。
+- 插件返回的本地封面/流代理地址若写成局域网 IP，运行时会统一重写为 `127.0.0.1`，避免封面加载失败。
+- 兼容元数据类站点（如豆瓣推荐）与直连/网盘类站点；剧集标识按不透明字符串原样回传给插件的 `/play`。
+
+</details>
+
+<details>
+<summary><b>v0.2.2</b> · 2026/12/28 · 2 项修复与调整</summary>
 
 <br />
 
@@ -327,7 +343,7 @@ flowchart LR
 ## 📋 能力矩阵
 
 <details open>
-<summary><b>已实现能力 · 19 项</b></summary>
+<summary><b>已实现能力 · 20 项</b></summary>
 
 <br />
 
@@ -350,19 +366,22 @@ flowchart LR
 | **网盘直连与凭据自愈**（夸克 / UC / 百度） | ✅ | `src-tauri/src/pandrive.rs`、`pan_cloud.rs`、`commands_pan.rs` |
 | **弹幕**：内置内核弹幕层 + mpv 整集 ASS 字幕轨 | ✅ | `src-tauri/src/danmaku.rs`、`src/lib/danmakuAss.ts` |
 | **本地视频**：中文路径、文件夹连播、双内核切换 | ✅ | `src-tauri/src/localmedia.rs`、`src/pages/Player.tsx` |
+| **猫爪 Catpaw JS 插件源**（`.js.md5` → 共享 Node 服务 → `/config` + `/spider/...`） | ✅ | `src-tauri/src/runtime/catpaw.rs`、`catpaw_runner.cjs` |
 | Win10 LTSC / 1909 兼容（WebView2 检测 + 安装 + 原生提示） | ✅ | `src-tauri/src/winsupport.rs` |
 | 系统托盘（关闭即隐藏，左键唤起） | ✅ | `src-tauri/src/lib.rs` |
 
 </details>
 
 <details>
-<summary><b>✅ 验证状态（v0.2.2）</b></summary>
+<summary><b>✅ 验证状态（v0.2.3）</b></summary>
 
 <br />
 
 | 验证项 | 结果 |
 |:---|:---|
 | Rust release 构建 / TypeScript 严格模式 / Vite 生产构建 | ✅ 全部通过 |
+| 猫爪 `.js.md5` 订阅（潇洒 / 王二小） | ✅ 去 `.md5` 下载并校验 MD5，分别加载 65 / 97 个站点 |
+| 猫爪站点全链路（首页 / 分类 / 搜索 / 详情 / 播放） | ✅ IPC 实测通过；订阅切换后插件服务按需自动重启 |
 | 内置内核本地连播（3 个视频，2 次自动跳集） | ✅ 自动跳转至末集并在片尾正常停止 |
 | mpv 内核本地连播（3 个视频，2 次自动跳集） | ✅ 自动跳转至末集并在片尾正常停止 |
 | Python / Node / Java 源宿主全链路 | ✅ 实测通过 |

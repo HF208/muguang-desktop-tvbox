@@ -17,6 +17,9 @@ pub enum RuntimeKind {
     Jar,
     Builtin,
     Cms,
+    /// 猫爪（catpaw / CatVodSpiderios）JS 插件站点：api 形如
+    /// `catpaw://<脚本MD5>/spider/<key>/3`，由 runtime::catpaw 的共享本地服务执行。
+    Catpaw,
 }
 
 impl RuntimeKind {
@@ -28,6 +31,7 @@ impl RuntimeKind {
             RuntimeKind::Jar => "jar",
             RuntimeKind::Builtin => "builtin",
             RuntimeKind::Cms => "cms",
+            RuntimeKind::Catpaw => "catpaw",
         }
     }
 

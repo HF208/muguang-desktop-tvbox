@@ -273,10 +273,13 @@ async fn cleanup_runtimes_after_switch(state: &Arc<AppState>, app: &AppHandle, w
     let _ = crate::builtin::ensure_registered(&state.pool, &exe_root).await;
 
     let (killed_procs, killed_hosts) = state.pool.kill_runtimes_except(&keep_keys).await;
+    // 猫爪插件服务同样属于订阅运行时：切换/停用/删除订阅时先全部停掉，
+    // 当前仍在用的订阅下次取站点时会按脚本 MD5 惰性拉起。
+    let killed_catpaw = crate::runtime::catpaw::manager().shutdown_all();
     state.logger.info(
         "config",
         &format!(
-            "订阅变更（{why}）后清理旧运行时：关闭独占进程 {killed_procs} 个、旧共享 JVM {killed_hosts} 个（保留当前订阅 {act} 的 {} 个站点 + 内置源）",
+            "订阅变更（{why}）后清理旧运行时：关闭独占进程 {killed_procs} 个、旧共享 JVM {killed_hosts} 个、猫爪插件服务 {killed_catpaw} 个（保留当前订阅 {act} 的 {} 个站点 + 内置源）",
             keep_keys.len()
         ),
     );
@@ -331,6 +334,63 @@ fn fixup_douban_jars(sites: &mut [crate::model::SourceSpec], exe_root: &std::pat
     n
 }
 
+/// 统一解析订阅内容；对 `.js.md5` 猫爪 JS 源做两段式适配：
+/// 取回哈希 → 下载去掉 `.md5` 后的 JS → 校验 MD5 → 启动插件 → 读 `/config`。
+async fn parse_subscription_payload(
+    state: &Arc<AppState>,
+    spec: &str,
+    origin: &str,
+    name: &str,
+    bytes: &[u8],
+    declared_cs: Option<&str>,
+) -> Result<(crate::config::ParsedConfig, crate::model::SubFormat, Vec<String>)> {
+    if crate::runtime::catpaw::is_js_md5_url(spec) {
+        let declared = String::from_utf8_lossy(bytes).trim().to_ascii_lowercase();
+        if declared.len() != 32 || !declared.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::Config(format!(
+                "JS 源 MD5 文件格式不正确（期望 32 位十六进制哈希，实际：{}）",
+                declared.chars().take(40).collect::<String>()
+            )));
+        }
+        let js_url = crate::runtime::catpaw::js_url_from_md5(spec)
+            .ok_or_else(|| Error::Config(format!("无法从订阅地址还原 JS 地址：{spec}")))?;
+        let (js_bytes, _) = fetch_bytes(&state.http, &js_url)
+            .await
+            .map_err(|e| Error::Net(format!("下载猫爪 JS 源失败（{js_url}）：{e}")))?;
+        let actual = crate::runtime::catpaw::md5_hex(&js_bytes);
+        if actual != declared {
+            return Err(Error::Config(format!(
+                "猫爪 JS 源 MD5 校验失败：声明 {declared}，实际 {actual}"
+            )));
+        }
+        let paths = state.pool.paths();
+        crate::runtime::catpaw::install_plugin(&paths.work_dir, &actual, &js_bytes)?;
+        let cfg = crate::runtime::catpaw::load_plugin_config(
+            &actual,
+            &paths.node_exe,
+            &paths.work_dir,
+            &state.http,
+        )
+        .await?;
+        let parsed = crate::runtime::catpaw::parse_config(&cfg, &actual, origin);
+        if parsed.sites.is_empty() {
+            return Err(Error::Config(
+                "猫爪 JS 源已启动，但 /config 没有返回任何站点".into(),
+            ));
+        }
+        state.logger.info(
+            "config",
+            &format!(
+                "猫爪 JS 源「{name}」就绪：{} 个站点，脚本 MD5 {}",
+                parsed.sites.len(),
+                actual
+            ),
+        );
+        return Ok((parsed, crate::model::SubFormat::Json, Vec::new()));
+    }
+    crate::config::parse_bytes(bytes, spec, origin, declared_cs)
+}
+
 /// 刷新订阅：拉取 → 嗅探 → 解析 → A/B 提交（失败自动回滚）。
 #[tauri::command]
 pub async fn refresh_subscription(
@@ -363,8 +423,15 @@ pub async fn refresh_subscription(
     // 收敛到 config::parse_bytes 的原因：这条链路有四个易漏环节
     // （伪装图片解包 / GBK 解码 / m3u 与 txt 分派 / JSONC 注释），
     // 散落在命令层很容易漏掉一个，导致某类源静默失效。
-    let (mut parsed, fmt, mut warnings) =
-        crate::config::parse_bytes(&bytes, &sub.spec, &sub.id, declared_cs.as_deref())?;
+    let (mut parsed, fmt, mut warnings) = parse_subscription_payload(
+        state.inner(),
+        &sub.spec,
+        &sub.id,
+        &sub.name,
+        &bytes,
+        declared_cs.as_deref(),
+    )
+    .await?;
     let fmt_str = format!("{fmt:?}").to_lowercase();
 
     // 3.5 展开 lives：配置里 url 指向 m3u 订阅时，需要二次拉取才有频道。
@@ -626,8 +693,15 @@ async fn refresh_one(state: &Arc<AppState>, id: &str) -> Result<RefreshReport> {
         .and_then(|ct| ct.split("charset=").nth(1))
         .map(|s| s.trim().to_string());
 
-    let (mut parsed, fmt, warnings) =
-        crate::config::parse_bytes(&bytes, &sub.spec, &sub.id, declared_cs.as_deref())?;
+    let (mut parsed, fmt, warnings) = parse_subscription_payload(
+        state,
+        &sub.spec,
+        &sub.id,
+        &sub.name,
+        &bytes,
+        declared_cs.as_deref(),
+    )
+    .await?;
 
     let vod = parsed.sites.len() as u32;
     let live: u32 = parsed.live_groups.iter().map(|g| g.channels.len() as u32).sum();
@@ -3042,13 +3116,20 @@ pub async fn fetch_image(
         return Err(Error::BadParams("只接受 http/https 图片地址".into()));
     }
 
-    let host = url
+    let authority = url
         .split("://")
         .nth(1)
         .and_then(|s| s.split('/').next())
-        .and_then(|s| s.split(':').next())
         .unwrap_or("")
         .to_string();
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let port = authority
+        .rsplit_once(':')
+        .and_then(|(_, p)| p.parse::<u16>().ok());
 
     // 拒绝内网/回环地址（SSRF 防护）
     let is_private = host == "localhost"
@@ -3063,7 +3144,14 @@ pub async fn fetch_image(
                 .and_then(|x| x.parse::<u8>().ok())
                 .map(|x| (16..32).contains(&x))
                 .unwrap_or(false));
-    if is_private {
+    // 猫爪插件自己的封面代理监听在 127.0.0.1:<插件实际端口>。只放行
+    // 「当前确实由 CatpawManager 管理的端口」，其它回环/内网地址仍一律拒绝，
+    // 既让猫爪封面能加载，也不把 fetch_image 变成任意 SSRF 跳板。
+    let catpaw_local_proxy = matches!(host.as_str(), "127.0.0.1" | "localhost")
+        && port
+            .map(|p| crate::runtime::catpaw::manager().owns_port(p))
+            .unwrap_or(false);
+    if is_private && !catpaw_local_proxy {
         return Err(Error::BadParams(format!("不允许的图片域名：{host}")));
     }
 
@@ -4679,6 +4767,7 @@ pub struct UpdateInfo {
 ///
 /// 只在编译期常量里，不走网络：GitHub 被限流/离线时也能看到「这版改了什么」。
 pub const RELEASE_NOTES: &[&str] = &[
+    "订阅新增猫爪（Catpaw）JS 源支持：可直接填写 .js.md5 地址，软件自动下载去 .md5 后的 JS 并校验 MD5，启动共享本地插件服务读取 /config，把返回的全部站点接入点播、分类、搜索、详情与播放",
     "播放器：默认内核改回内置（交互最顺），解码失败（H.265 / AV1 / 私有协议等）时自动切到 mpv 并保留当前进度；自动回退只记本片，不会改变全局默认",
     "本地视频无法连播：修复内置内核「本集结束」标记只初始化一次、第一集之后不再触发自动下一集的问题；mpv 内核的自动跳集记录也随换集归零，本地文件夹两台内核均可连续播放",
     "网盘站点修复（重要）：订阅里的网盘站点（夸克 / UC / 百度 / 123 云盘 等）以前点进去打不开、没有选集。根因是宿主把网盘源的 JSON 复合 id 按逗号拆成多段交给详情接口，源直接抛异常；现已按单条结构化 id 传递，详情与播放恢复正常",

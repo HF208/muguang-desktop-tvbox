@@ -163,8 +163,8 @@ impl RuntimePool {
             for e in map.values() {
                 match e.try_lock() {
                     Ok(g) => {
-                        // JAR 源共用 JVM，不占槽位
-                        if g.spec.kind != crate::model::RuntimeKind::Jar {
+                        // JAR 共用 JVM、CMS / 猫爪是进程内 HTTP 客户端，均不占每站点进程槽位
+                        if g.spec.kind.is_process() && g.spec.kind != crate::model::RuntimeKind::Jar {
                             n += 1;
                         }
                     }
@@ -464,6 +464,36 @@ impl RuntimePool {
                 }
                 Err(err) => {
                     e.failures = e.failures.saturating_add(1);
+                    return Err(err);
+                }
+            }
+        }
+
+        // ## 猫爪 JS 插件站点：共享本地 Node 服务 + 进程内 HTTP 调用
+        //
+        // 一个插件对应 60~100 个站点，由 runtime::catpaw 管理器按脚本 MD5 复用
+        // 同一只 Node 服务；这里不需要为每个站点占进程槽位。
+        if e.spec.kind == crate::model::RuntimeKind::Catpaw {
+            let spec = e.spec.clone();
+            let started = crate::runtime::sidecar::now_ms();
+            match crate::runtime::catpaw::CatpawRuntime::new(
+                spec,
+                &self.paths.node_exe,
+                &self.paths.work_dir,
+            )
+            .await
+            {
+                Ok(rt) => {
+                    let rt: Arc<dyn SourceRuntime> = Arc::new(rt);
+                    e.runtime = Some(rt.clone());
+                    e.health = Health::Ok;
+                    e.failures = 0;
+                    e.last_used_ms = started;
+                    return Ok(rt);
+                }
+                Err(err) => {
+                    e.failures = e.failures.saturating_add(1);
+                    e.health = Health::Dead;
                     return Err(err);
                 }
             }

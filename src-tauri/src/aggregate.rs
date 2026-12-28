@@ -128,7 +128,8 @@ where
         match s.kind {
             // CMS 采集站排最前：进程内 HTTP，几百毫秒就回，
             // 比任何要冷启动的运行时都快，让它先跑能显著提早出结果。
-            crate::model::RuntimeKind::Cms => 0,
+            // 猫爪站点同样走进程内 HTTP（插件服务常驻），同属最快档。
+            crate::model::RuntimeKind::Cms | crate::model::RuntimeKind::Catpaw => 0,
             crate::model::RuntimeKind::Py | crate::model::RuntimeKind::Js => 1,
             crate::model::RuntimeKind::Drpy => 2,
             crate::model::RuntimeKind::Jar => 3,

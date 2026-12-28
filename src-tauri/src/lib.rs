@@ -778,6 +778,8 @@ pub fn run() {
         // 兜底：正常路径已在窗口销毁/托盘退出时关过，
         // 这里是最后一道保险，避免漏掉任何一个 JVM。
         app_state.pool.shutdown_all().await;
+        // 猫爪 JS 插件是独立 Node 服务进程，不随站点实例一起释放，这里统一回收。
+        crate::runtime::catpaw::manager().shutdown_all();
     });
 }
 

@@ -11,6 +11,7 @@ pub mod jarpipe;
 pub mod runner;
 pub mod js;
 pub mod cms;
+pub mod catpaw;
 pub mod pool;
 pub mod process;
 pub mod sidecar;
