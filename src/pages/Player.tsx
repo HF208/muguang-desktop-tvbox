@@ -1680,9 +1680,11 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
       toast(`内置解码不支持该格式，已切换到 mpv（${reason}）`, 'info')
       // 记住当前位置，mpv 启动后会 seek 回来
       if (!liveFromCtx) resumeAfterSwitchRef.current = posRef.current
-      // 自动回退也算本片的确切选择，下次进来直接用 mpv
+      // 自动回退只记「本片」偏好，不改全局默认：
+      // 全局默认必须保持内置，否则一部 H.265 片子会把之后所有片子都带成 mpv。
+      // 本片经 engineExplicitRef 落盘 engineKey，下次打开同一部片仍直接用 mpv。
       engineExplicitRef.current = true
-      setPlayerEngine('mpv')
+      setEngine('mpv')
     },
     [toast, liveFromCtx],
   )
@@ -1721,7 +1723,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
     if (liveFromCtx) return
     if (endedRef.current) return
     endedRef.current = true
-    void uiLog(`[连播] 内置内核播完 ep=${epIdx}/${episodes.length}`)
+    void uiLog(`[连播] 内置内核播完 ep=${epIdx + 1}/${episodes.length}`)
     // ## 秒跳保护
     //
     // 见 `epStartTsRef` 的说明：加载失败 / 空文件会立刻派发 `ended`，
@@ -1735,7 +1737,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
     // 播放器出问题或者自己误触了什么。
     toast('本集播完，继续下一集', 'info')
     nextEpRef.current()
-  }, [liveFromCtx, toast])
+  }, [liveFromCtx, toast, epIdx, episodes.length])
 
   /**
    * 拖动值的 ref 副本。
@@ -2935,6 +2937,10 @@ const FAST_FAILED_THRESHOLD = 3
     // 上一集的回退记录不能带到新的一集，否则新一集内置同样解码失败时
     // 会被误判成「已经试过回退」而只弹错误、不切 mpv。
     fallbackTriedRef.current = false
+    // mpv 内核：上一集的「自动跳集」记录也归零，保证下一集播完能继续往后连播
+    // （原来只清 endedRef，eofJumpedRef 残留会在 8 秒内压掉新一集的推进）。
+    eofJumpedRef.current = false
+    eofJumpedAtRef.current = 0
     userSeekSeqRef.current += 1
     if (seekTimerRef.current !== null) {
       window.clearTimeout(seekTimerRef.current)
@@ -4516,8 +4522,8 @@ const FAST_FAILED_THRESHOLD = 3
               {panel === 'engine' ? (
                 <div className="psheet__form">
                   <p className="psheet__hint u-dim">
-                    选择播放内核。mpv 为默认；内置内核的点击暂停、拖进度、全屏更顺。
-                    播放中切换会接着当前进度。
+                    选择播放内核。默认内置（点击暂停、拖进度、全屏更顺），
+                    解码失败时自动切 mpv；播放中切换会接着当前进度。
                   </p>
                   <button
                     type="button"
@@ -4534,7 +4540,7 @@ const FAST_FAILED_THRESHOLD = 3
                       toast('已切换到 mpv 解码', 'info')
                     }}
                   >
-                    <span className="psheet__opt-label">mpv（默认）</span>
+                    <span className="psheet__opt-label">mpv</span>
                     <span className="psheet__opt-desc u-dim">
                       自带解码器 · H.265 / AV1 / 私有协议都能放
                     </span>
@@ -4556,7 +4562,7 @@ const FAST_FAILED_THRESHOLD = 3
                   >
                     <span className="psheet__opt-label">内置</span>
                     <span className="psheet__opt-desc u-dim">
-                      WebView 原生 &lt;video&gt; · 交互最顺
+                      WebView 原生 &lt;video&gt; · 默认内核 · 交互最顺
                     </span>
                   </button>
                 </div>

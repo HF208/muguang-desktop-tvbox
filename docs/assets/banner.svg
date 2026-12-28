@@ -1,115 +1,226 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBox="0 0 1280 300" role="img" aria-label="暮光桌面版 TVBox">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-label="暮光桌面版 TVBox">
   <title>暮光桌面版 TVBox</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0b0d12"/>
-      <stop offset="0.55" stop-color="#111520"/>
-      <stop offset="1" stop-color="#161b2a"/>
+      <stop offset="0" stop-color="#060a16"/>
+      <stop offset="0.52" stop-color="#0b1226"/>
+      <stop offset="1" stop-color="#141332"/>
     </linearGradient>
-    <radialGradient id="glowA" cx="0.14" cy="0.16" r="0.62">
-      <stop offset="0" stop-color="#4f8cff" stop-opacity="0.30"/>
+    <radialGradient id="glowA" cx="0.08" cy="0.05" r="0.72">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity="0.36"/>
+      <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.96" cy="0.92" r="0.62">
+      <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowC" cx="0.6" cy="0.08" r="0.42">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mockGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#4f8cff" stop-opacity="0.35"/>
       <stop offset="1" stop-color="#4f8cff" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glowB" cx="0.9" cy="0.86" r="0.6">
-      <stop offset="0" stop-color="#7c6cff" stop-opacity="0.26"/>
-      <stop offset="1" stop-color="#7c6cff" stop-opacity="0"/>
-    </radialGradient>
     <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#e8f0ff"/>
-      <stop offset="0.42" stop-color="#9dc0ff"/>
-      <stop offset="0.72" stop-color="#7c9cff"/>
-      <stop offset="1" stop-color="#a99bff"/>
-    </linearGradient>
-    <linearGradient id="titleL" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#0b1c3f"/>
-      <stop offset="0.42" stop-color="#1746b8"/>
-      <stop offset="0.72" stop-color="#2a54d6"/>
-      <stop offset="1" stop-color="#5a3fd0"/>
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#bfdbfe"/>
+      <stop offset="0.75" stop-color="#93c5fd"/>
+      <stop offset="1" stop-color="#c4b5fd"/>
     </linearGradient>
     <linearGradient id="rule" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#4f8cff" stop-opacity="0.95"/>
-      <stop offset="1" stop-color="#7c6cff" stop-opacity="0"/>
+      <stop offset="0" stop-color="#60a5fa"/>
+      <stop offset="0.55" stop-color="#818cf8"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="windowBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0e162c"/>
+      <stop offset="1" stop-color="#0a0f20"/>
+    </linearGradient>
+    <linearGradient id="navActive" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#4f8cff"/>
-      <stop offset="1" stop-color="#7c6cff"/>
+      <stop offset="1" stop-color="#7c5cff"/>
     </linearGradient>
-    <style>
-      .t1 { font: 700 54px "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif; letter-spacing: -1.6px; }
-      .t1fill { fill: url(#title); }
-      .t2 { font: 400 19px "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif; letter-spacing: 0.2px; }
-      .pill { font: 600 13px "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif; letter-spacing: 0.6px; }
-      .cap { font: 600 12px "Segoe UI",system-ui,sans-serif; letter-spacing: 3.4px; }
-      .dim { fill: #98a1b4; }
-      .faint { fill: #5f6779; }
-      @media (prefers-color-scheme: light) {
-        .bgfill { fill: #eef1f7; }
-        .t1fill { fill: url(#titleL); }
-        .cap { fill: #2450c4; }
-        .dim { fill: #4b5568; }
-        .faint { fill: #7b8497; }
-        .pillbg { fill: #ffffff; stroke: #d2d9e6; }
-        .pilltx { fill: #3d4759; }
-        .gridline { stroke: #dbe2ee; }
-      }
-    </style>
+    <linearGradient id="avatar" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="heroGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2758e8"/>
+      <stop offset="0.55" stop-color="#5b54f0"/>
+      <stop offset="1" stop-color="#a13ee8"/>
+    </linearGradient>
+    <linearGradient id="card1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff9a62"/>
+      <stop offset="1" stop-color="#f43f5e"/>
+    </linearGradient>
+    <linearGradient id="card2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+    <linearGradient id="card3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c084fc"/>
+      <stop offset="1" stop-color="#6d28d9"/>
+    </linearGradient>
+    <linearGradient id="card4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="cardShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#020617" stop-opacity="0"/>
+      <stop offset="1" stop-color="#020617" stop-opacity="0.55"/>
+    </linearGradient>
     <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse">
-      <circle cx="1.4" cy="1.4" r="1.1" fill="#2b3346" opacity="0.55"/>
+      <circle cx="2" cy="2" r="1.2" fill="#7da2ff" opacity="0.16"/>
     </pattern>
+    <filter id="mockShadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#020617" flood-opacity="0.55"/>
+    </filter>
+    <clipPath id="winClip">
+      <rect x="716" y="48" width="492" height="324" rx="22"/>
+    </clipPath>
+    <clipPath id="heroClip">
+      <rect x="824" y="140" width="362" height="132" rx="16"/>
+    </clipPath>
+    <clipPath id="c1Clip"><rect x="824" y="296" width="84" height="60" rx="9"/></clipPath>
+    <clipPath id="c2Clip"><rect x="916" y="296" width="84" height="60" rx="9"/></clipPath>
+    <clipPath id="c3Clip"><rect x="1008" y="296" width="84" height="60" rx="9"/></clipPath>
+    <clipPath id="c4Clip"><rect x="1100" y="296" width="84" height="60" rx="9"/></clipPath>
   </defs>
 
-  <rect class="bgfill" width="1280" height="300" fill="url(#bg)"/>
-  <rect width="1280" height="300" fill="url(#glowA)"/>
-  <rect width="1280" height="300" fill="url(#glowB)"/>
-  <rect x="0" y="0" width="620" height="300" fill="url(#dots)" opacity="0.7"/>
+  <!-- 背景 -->
+  <rect width="1280" height="420" fill="url(#bg)"/>
+  <rect width="1280" height="420" fill="url(#glowA)"/>
+  <rect width="1280" height="420" fill="url(#glowB)"/>
+  <rect width="1280" height="420" fill="url(#glowC)"/>
+  <rect x="0" y="0" width="700" height="420" fill="url(#dots)"/>
+  <circle cx="958" cy="210" r="250" fill="url(#mockGlow)"/>
+  <circle cx="1220" cy="42" r="120" fill="none" stroke="#818cf8" stroke-opacity="0.12" stroke-width="1.2"/>
+  <circle cx="1220" cy="42" r="80" fill="none" stroke="#60a5fa" stroke-opacity="0.12" stroke-width="1.2"/>
 
-  <!-- 胶片孔装饰 -->
-  <g opacity="0.5">
-    <rect x="24" y="0" width="3" height="300" fill="#1e2432"/>
-    <rect x="42" y="0" width="3" height="300" fill="#1e2432"/>
+  <!-- 左侧文案 -->
+  <g font-family="'Segoe UI','Microsoft YaHei UI','PingFang SC','Noto Sans SC',system-ui,sans-serif">
+    <rect x="72" y="54" width="342" height="32" rx="16" fill="#101a35" stroke="#2b3d6d"/>
+    <circle cx="92" cy="70" r="4" fill="#34d399"/>
+    <text x="104" y="74.5" font-size="12.5" font-weight="600" fill="#a5c4ff" letter-spacing="1.1">WINDOWS 10 / 11 · 客厅影音中心</text>
+
+    <text x="70" y="166" font-size="64" font-weight="800" fill="url(#title)" letter-spacing="0.5">暮光桌面版 TVBox</text>
+    <rect x="72" y="188" width="372" height="3" rx="1.5" fill="url(#rule)"/>
+
+    <text x="72" y="231" font-size="22" font-weight="600" fill="#dbe7ff">把手机端 TVBox 的订阅体系，搬进 Windows 客厅。</text>
+    <text x="72" y="261" font-size="15" fill="#8ea0c2">四类源执行器 · 10-foot 大屏交互 · 双播放内核 · 内网离线可用</text>
+
+    <g font-size="14" font-weight="600">
+      <rect x="72" y="288" width="142" height="36" rx="18" fill="#121b36" stroke="#2b3e6b"/>
+      <circle cx="93" cy="306" r="3.2" fill="#60a5fa"/>
+      <text x="147" y="311" text-anchor="middle" fill="#c7dcff">双播放内核</text>
+
+      <rect x="226" y="288" width="156" height="36" rx="18" fill="#121b36" stroke="#2b3e6b"/>
+      <circle cx="247" cy="306" r="3.2" fill="#a78bfa"/>
+      <text x="305" y="311" text-anchor="middle" fill="#d8ccff">四类源执行器</text>
+
+      <rect x="394" y="288" width="196" height="36" rx="18" fill="#121b36" stroke="#2b3e6b"/>
+      <circle cx="415" cy="306" r="3.2" fill="#22d3ee"/>
+      <text x="491" y="311" text-anchor="middle" fill="#bdeeff">网盘 · 直播 · 聚合搜索</text>
+    </g>
+
+    <text x="74" y="369" font-size="12" fill="#667b9f" letter-spacing="1.7">TAURI 2  /  RUST  /  WEBVIEW2  /  REACT 18</text>
   </g>
 
-  <!-- 右侧同心光圈 -->
-  <g transform="translate(1075 150)" opacity="0.95">
-    <circle r="112" fill="none" stroke="url(#ring)" stroke-width="1.4" opacity="0.42"/>
-    <circle r="84" fill="none" stroke="url(#ring)" stroke-width="1.2" opacity="0.28"/>
-    <circle r="56" fill="none" stroke="url(#ring)" stroke-width="1" opacity="0.18"/>
-    <circle r="112" fill="#4f8cff" opacity="0.045"/>
-    <!-- 播放三角 -->
-    <path d="M-16 -26 L34 0 L-16 26 Z" fill="url(#ring)" opacity="0.92"/>
-    <circle r="112" fill="none" stroke="#4f8cff" stroke-width="2.4" stroke-linecap="round"
-            stroke-dasharray="46 660" stroke-dashoffset="-30" opacity="0.9"/>
-    <circle r="84" fill="none" stroke="#7c6cff" stroke-width="2" stroke-linecap="round"
-            stroke-dasharray="24 504" stroke-dashoffset="-230" opacity="0.75"/>
+  <!-- 右侧应用窗口示意 -->
+  <g filter="url(#mockShadow)">
+    <rect x="716" y="48" width="492" height="324" rx="22" fill="url(#windowBg)"/>
   </g>
+  <g clip-path="url(#winClip)" font-family="'Segoe UI','Microsoft YaHei UI','PingFang SC','Noto Sans SC',system-ui,sans-serif">
+    <rect x="716" y="48" width="492" height="324" fill="url(#windowBg)"/>
+    <rect x="716" y="48" width="492" height="38" fill="#0c1326"/>
+    <circle cx="740" cy="69" r="4.5" fill="#ff6b6b"/>
+    <circle cx="757" cy="69" r="4.5" fill="#fbbf24"/>
+    <circle cx="774" cy="69" r="4.5" fill="#34d399"/>
+    <text x="962" y="73" text-anchor="middle" font-size="11.5" fill="#8ea0c2">暮光 · 客厅模式</text>
+    <line x1="716" y1="86" x2="1208" y2="86" stroke="#1b2643"/>
 
-  <!-- 文本区 -->
-  <text class="cap" x="88" y="86" fill="#4f8cff" opacity="0.85">DESKTOP · WINDOWS 10 / 11</text>
+    <!-- 侧栏 -->
+    <rect x="716" y="86" width="86" height="286" fill="#0a1020"/>
+    <line x1="802" y1="86" x2="802" y2="372" stroke="#1b2643"/>
+    <rect x="724" y="100" width="70" height="28" rx="9" fill="url(#navActive)"/>
+    <circle cx="737" cy="114" r="3.2" fill="#ffffff"/>
+    <text x="747" y="118" font-size="10.5" font-weight="600" fill="#ffffff">首页</text>
 
-  <text class="t1 t1fill" x="86" y="152">暮光桌面版 TVBox</text>
+    <rect x="732" y="143" width="8" height="8" rx="2" fill="#f472b6" opacity="0.85"/>
+    <text x="747" y="151" font-size="10.5" fill="#93a4c4">直播</text>
+    <rect x="732" y="173" width="8" height="8" rx="2" fill="#60a5fa" opacity="0.85"/>
+    <text x="747" y="181" font-size="10.5" fill="#93a4c4">点播</text>
+    <rect x="732" y="203" width="8" height="8" rx="2" fill="#34d399" opacity="0.85"/>
+    <text x="747" y="211" font-size="10.5" fill="#93a4c4">本地</text>
+    <rect x="732" y="233" width="8" height="8" rx="2" fill="#fbbf24" opacity="0.85"/>
+    <text x="747" y="241" font-size="10.5" fill="#93a4c4">下载</text>
+    <rect x="732" y="263" width="8" height="8" rx="2" fill="#f87171" opacity="0.85"/>
+    <text x="747" y="271" font-size="10.5" fill="#93a4c4">收藏</text>
+    <rect x="732" y="293" width="8" height="8" rx="2" fill="#a78bfa" opacity="0.85"/>
+    <text x="747" y="301" font-size="10.5" fill="#93a4c4">历史</text>
+    <line x1="726" y1="320" x2="792" y2="320" stroke="#1c2744"/>
+    <rect x="732" y="335" width="8" height="8" rx="2" fill="#64748b"/>
+    <text x="747" y="343" font-size="10.5" fill="#7f90af">设置</text>
 
-  <rect x="88" y="172" width="330" height="2.6" rx="1.3" fill="url(#rule)"/>
+    <!-- 顶栏搜索 -->
+    <rect x="824" y="102" width="272" height="24" rx="12" fill="#0f1830" stroke="#233258"/>
+    <circle cx="840" cy="114" r="3.6" fill="none" stroke="#6f82a6" stroke-width="1.2"/>
+    <line x1="842.8" y1="116.8" x2="846" y2="120" stroke="#6f82a6" stroke-width="1.2"/>
+    <text x="853" y="118" font-size="9.5" fill="#6f82a6">搜索影片、剧集、直播…</text>
+    <circle cx="1168" cy="114" r="10" fill="url(#avatar)"/>
+    <circle cx="1168" cy="111" r="3.2" fill="#ffffff" opacity="0.85"/>
+    <path d="M1161.5 121 C1163 116.6 1173 116.6 1174.5 121" fill="#ffffff" opacity="0.82"/>
 
-  <text class="t2 dim" x="88" y="208">Windows 桌面影音聚合中心</text>
-  <text class="t2 dim" x="88" y="236">Tauri 2 · Rust 内核 · WebView2 大屏 UI · 内置 mpv</text>
-
-  <!-- 技术标签 -->
-  <g transform="translate(88 258)">
-    <g>
-      <rect class="pillbg" x="0" y="0" width="112" height="30" rx="15" fill="#161b26" stroke="#2a3245"/>
-      <text class="pill pilltx" x="56" y="20" text-anchor="middle" fill="#9dc0ff">四类源执行器</text>
+    <!-- Hero -->
+    <g clip-path="url(#heroClip)">
+      <rect x="824" y="140" width="362" height="132" rx="16" fill="url(#heroGrad)"/>
+      <circle cx="1134" cy="190" r="96" fill="#ffffff" opacity="0.06"/>
+      <circle cx="1134" cy="190" r="64" fill="#ffffff" opacity="0.05"/>
+      <circle cx="1134" cy="190" r="40" fill="#ffffff" opacity="0.15"/>
+      <path d="M1122 174 L1154 190 L1122 206 Z" fill="#ffffff" opacity="0.92"/>
+      <path d="M824 252 C900 238 980 276 1060 258 C1120 244 1150 254 1186 248" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="22"/>
     </g>
-    <g transform="translate(124 0)">
-      <rect class="pillbg" x="0" y="0" width="96" height="30" rx="15" fill="#161b26" stroke="#2a3245"/>
-      <text class="pill pilltx" x="48" y="20" text-anchor="middle" fill="#9dc0ff">10-foot UI</text>
+    <rect x="842" y="154" width="96" height="18" rx="9" fill="#ffffff" fill-opacity="0.16"/>
+    <text x="890" y="166.5" text-anchor="middle" font-size="8.5" font-weight="600" fill="#f0f6ff">豆瓣实时热榜</text>
+    <text x="842" y="203" font-size="21" font-weight="700" fill="#ffffff">今晚，看点什么？</text>
+    <text x="842" y="223" font-size="10" fill="#dbe7ff" opacity="0.9">每日发现好片 · 一键进入大屏播放</text>
+    <rect x="842" y="236" width="98" height="24" rx="12" fill="#ffffff"/>
+    <path d="M855 243 L864 248 L855 253 Z" fill="#2f55e6"/>
+    <text x="870" y="252" font-size="9.5" font-weight="700" fill="#1d3dcc">立即播放</text>
+
+    <!-- 推荐卡片 -->
+    <text x="824" y="289" font-size="10.5" font-weight="600" fill="#c7d2e8">热门推荐</text>
+    <text x="1184" y="289" text-anchor="end" font-size="8.5" fill="#6f82a6">换一批 ↻</text>
+
+    <g clip-path="url(#c1Clip)">
+      <rect x="824" y="296" width="84" height="60" fill="url(#card1)"/>
+      <circle cx="888" cy="314" r="22" fill="#ffffff" opacity="0.20"/>
+      <path d="M824 338 C842 326 864 344 886 332 C896 326 902 330 908 330 L908 356 L824 356 Z" fill="#7c2d12" opacity="0.28"/>
+      <rect x="824" y="326" width="84" height="30" fill="url(#cardShade)"/>
+      <text x="832" y="346" font-size="8.5" font-weight="600" fill="#ffffff">星海漫游</text>
     </g>
-    <g transform="translate(232 0)">
-      <rect class="pillbg" x="0" y="0" width="88" height="30" rx="15" fill="#161b26" stroke="#2a3245"/>
-      <text class="pill pilltx" x="44" y="20" text-anchor="middle" fill="#9dc0ff">mpv 嵌入</text>
+    <g clip-path="url(#c2Clip)">
+      <rect x="916" y="296" width="84" height="60" fill="url(#card2)"/>
+      <path d="M916 349 L942 320 L958 338 L972 326 L1000 349 Z" fill="#ffffff" opacity="0.25"/>
+      <circle cx="934" cy="312" r="7" fill="#ffffff" opacity="0.45"/>
+      <rect x="916" y="326" width="84" height="30" fill="url(#cardShade)"/>
+      <text x="924" y="346" font-size="8.5" font-weight="600" fill="#ffffff">雾都来信</text>
     </g>
-    <g transform="translate(332 0)">
-      <rect class="pillbg" x="0" y="0" width="104" height="30" rx="15" fill="#161b26" stroke="#2a3245"/>
-      <text class="pill pilltx" x="52" y="20" text-anchor="middle" fill="#9dc0ff">直播多协议</text>
+    <g clip-path="url(#c3Clip)">
+      <rect x="1008" y="296" width="84" height="60" fill="url(#card3)"/>
+      <circle cx="1070" cy="318" r="19" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="5"/>
+      <circle cx="1032" cy="342" r="26" fill="#ffffff" opacity="0.10"/>
+      <rect x="1008" y="326" width="84" height="30" fill="url(#cardShade)"/>
+      <text x="1016" y="346" font-size="8.5" font-weight="600" fill="#ffffff">夏夜放映</text>
+    </g>
+    <g clip-path="url(#c4Clip)">
+      <rect x="1100" y="296" width="84" height="60" fill="url(#card4)"/>
+      <path d="M1100 344 L1126 320 L1147 337 L1162 326 L1184 344 L1184 356 L1100 356 Z" fill="#ffffff" opacity="0.24"/>
+      <circle cx="1162" cy="312" r="6" fill="#ffffff" opacity="0.5"/>
+      <rect x="1100" y="326" width="84" height="30" fill="url(#cardShade)"/>
+      <text x="1108" y="346" font-size="8.5" font-weight="600" fill="#ffffff">山谷回声</text>
     </g>
   </g>
+  <rect x="716" y="48" width="492" height="324" rx="22" fill="none" stroke="#3a4a7d" stroke-width="1.2"/>
 </svg>

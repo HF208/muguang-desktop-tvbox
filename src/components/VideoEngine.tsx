@@ -297,6 +297,22 @@ export function VideoEngine({
   const flvRef = useRef<{ destroy: () => void } | null>(null)
   const [error, setError] = useState('')
   /**
+   * 本个「媒体地址」是否已经上报过播完。
+   *
+   * ## 为什么必须是 ref，而且要在换源时归零（2026-12-25 修本地视频无法连播）
+   *
+   * 事件监听 effect 的依赖是 `[emit]`（稳定），所以它在整个播放页生命周期里
+   * **只挂载一次**。原来这个标记是 effect 内的局部对象 `endedFired = { v: false }`：
+   *   · 第 1 集播完 → 置 true → 正常跳第 2 集；
+   *   · 第 2 集开始播 → `<video>` 还是同一个元素、监听 effect 没有重跑 →
+   *     标记仍是 true → 播完时 `onNativeEnded` / `checkEnded` 直接 return；
+   *   · 之后的每一集都不再回调 `onEnded` → 连播只跳一次就停住。
+   *
+   * 现在改成组件级 ref：挂载解码通道的 effect 每次拿到**新地址**都会重跑，
+   * 在它开头把标记归零，保证每一集都能各自上报一次「播完」。
+   */
+  const endedFiredRef = useRef(false)
+  /**
    * 是否正在等待起播/缓冲。
    *
    * 低带宽源（实测 0.07MB/s）下一个分片要下 10–24 秒，
@@ -370,6 +386,8 @@ export function VideoEngine({
     }
 
     let disposed = false
+    // 新地址 = 新的一集：允许这一集再次上报「播完」（连播靠它驱动下一集）。
+    endedFiredRef.current = false
     setError('')
     setBuffering(true)
     setBufSec(0)
@@ -822,14 +840,13 @@ export function VideoEngine({
      * 判据刻意保守（要求 `duration` 是有限正数 + 播放中 + 距末尾
      * 不到 1 秒），不会误判成「播完」去跳集。
      */
-    const endedFired = { v: false }
     const checkEnded = () => {
-      if (endedFired.v) return
+      if (endedFiredRef.current) return
       if (v.paused) return
       const d = v.duration
       if (!Number.isFinite(d) || d <= 0) return
       if (d - v.currentTime <= 1) {
-        endedFired.v = true
+        endedFiredRef.current = true
         onEndedRef.current()
       }
     }
@@ -842,8 +859,8 @@ export function VideoEngine({
 
     /** 原生 `ended`：与兜底互斥，避免同一次播完触发两遍 */
     const onNativeEnded = () => {
-      if (endedFired.v) return
-      endedFired.v = true
+      if (endedFiredRef.current) return
+      endedFiredRef.current = true
       onEndedRef.current()
     }
 

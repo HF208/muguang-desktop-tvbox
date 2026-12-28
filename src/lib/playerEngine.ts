@@ -8,15 +8,21 @@
 // | 解码 | 受 WebView2 限制：H.265 要系统 HEVC 扩展 | 自带解码器，H.265/AV1 都能放 |
 // | 私有协议 | 不支持 | 支持 |
 //
-// 2026-12-23：默认内核改为 mpv（按用户要求「播放器直接默认 mpv」）。
-// mpv 自带解码器，H.265/AV1 都能放，不再依赖系统 HEVC 扩展。
+// 2026-12-25：默认内核改回**内置**（按用户要求「播放器默认内置，解码不成功自动切换 mpv」）。
+// 内置内核的点击暂停 / 拖动 / 全屏都是 Web 原生交互，最顺手；
+// 遇到 H.265 / AV1 / 私有协议等内置放不了的格式，播放页会自动回落到 mpv
+// （见 Player.tsx 的 handleVeFallback），无需用户手动找开关。
+//
+// 键名升到 v2：老版本 v1 键里可能写着 mpv（旧默认值 / 旧版自动回退时写入），
+// 不能拿它当「用户主动选择」。换到 v2 后，没在新版里主动选过 mpv 的用户
+// 一律回到内置默认值。
 
 /** 可选内核 */
 export type PlayerEngine = 'builtin' | 'mpv'
 
-const KEY = 'mediahub.player.engine.v1'
+const KEY = 'mediahub.player.engine.v2'
 
-/** 读取偏好；未设置时默认 mpv（2026-12-23 起） */
+/** 读取偏好；未设置时默认内置（解码失败自动切 mpv） */
 export function getPlayerEngine(): PlayerEngine {
   try {
     const v = localStorage.getItem(KEY)
@@ -24,7 +30,7 @@ export function getPlayerEngine(): PlayerEngine {
   } catch {
     /* localStorage 不可用时忽略 */
   }
-  return 'mpv'
+  return 'builtin'
 }
 
 /** 保存偏好 */

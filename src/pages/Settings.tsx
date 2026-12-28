@@ -258,7 +258,7 @@ function PlayerPanel({ toast }: { toast: PushToast }) {
     <>
       <PanelHead
         title="播放器"
-        desc="选择用哪套内核播放。默认使用 mpv（自带解码器，H.265 / AV1 / 私有协议都能放）；内置内核交互最顺（点击暂停、拖动进度、全屏都是网页原生行为）。"
+        desc="选择用哪套内核播放。默认使用内置内核（交互最顺，点击暂停、拖动进度、全屏都是网页原生行为）；遇到内置放不了的格式（H.265 / AV1 / 私有协议）会自动切换到 mpv。"
       />
 
       {/* ── 播放内核切换 ── */}
@@ -275,10 +275,10 @@ function PlayerPanel({ toast }: { toast: PushToast }) {
               .join(' ')}
             onClick={() => pickEngine('builtin')}
           >
-            <span className="settings__engine-name">内置播放器</span>
+            <span className="settings__engine-name">内置播放器（默认）</span>
             <span className="settings__engine-desc">
               网页原生 &lt;video&gt; + hls.js。交互流畅，全屏/拖动/点画面暂停都正常。
-              缺点：H.265 需要系统 HEVC 扩展，私有协议放不了。
+              解码失败（如 H.265 缺系统 HEVC 扩展、私有协议）会自动切到 mpv。
             </span>
           </button>
           <button
@@ -290,13 +290,14 @@ function PlayerPanel({ toast }: { toast: PushToast }) {
           >
             <span className="settings__engine-name">mpv</span>
             <span className="settings__engine-desc">
-              默认内核。独立窗口播放，自带解码器，H.265 / AV1 / 私有协议都能放。
+              独立窗口播放，自带解码器，H.265 / AV1 / 私有协议都能放。
+              内置解码失败时会自动切到这里；也可手动设成默认内核。
               缺点：是另一个窗口，交互不如内置顺手。
             </span>
           </button>
         </div>
         <p className="settings__note u-dim" style={{ marginBottom: 0 }}>
-          切换后下次打开播放页生效。内置内核遇到放不了的格式时会自动提示并回落到 mpv。
+          切换后下次打开播放页生效。默认内置，遇到放不了的格式会自动提示并回落到 mpv（保留当前进度）。
         </p>
       </div>
 

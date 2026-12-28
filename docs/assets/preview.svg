@@ -1,0 +1,315 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" role="img" aria-label="暮光桌面版 TVBox 界面风格示意">
+  <title>暮光桌面版 TVBox 界面风格示意</title>
+  <defs>
+    <linearGradient id="pageBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#050914"/>
+      <stop offset="0.55" stop-color="#0a1022"/>
+      <stop offset="1" stop-color="#111130"/>
+    </linearGradient>
+    <radialGradient id="pageGlowA" cx="0.1" cy="0.05" r="0.65">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pageGlowB" cx="0.92" cy="0.96" r="0.55">
+      <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="winBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1224"/>
+      <stop offset="1" stop-color="#080d1b"/>
+    </linearGradient>
+    <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f8cff"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="navActive" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f8cff"/>
+      <stop offset="1" stop-color="#7c5cff"/>
+    </linearGradient>
+    <linearGradient id="avatar" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="heroGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d4ed8"/>
+      <stop offset="0.52" stop-color="#4338ca"/>
+      <stop offset="1" stop-color="#86198f"/>
+    </linearGradient>
+    <linearGradient id="heroPoster" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fb923c"/>
+      <stop offset="0.5" stop-color="#ec4899"/>
+      <stop offset="1" stop-color="#6d28d9"/>
+    </linearGradient>
+    <linearGradient id="heroShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#140a26" stop-opacity="0"/>
+      <stop offset="1" stop-color="#140a26" stop-opacity="0.78"/>
+    </linearGradient>
+    <linearGradient id="p1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fb923c"/>
+      <stop offset="0.55" stop-color="#f43f5e"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="p2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.6" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <linearGradient id="p3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#818cf8"/>
+      <stop offset="0.55" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#db2777"/>
+    </linearGradient>
+    <linearGradient id="p4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="0.55" stop-color="#14b8a6"/>
+      <stop offset="1" stop-color="#0369a1"/>
+    </linearGradient>
+    <linearGradient id="p5" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#334155"/>
+      <stop offset="0.55" stop-color="#4f46e5"/>
+      <stop offset="1" stop-color="#7e22ce"/>
+    </linearGradient>
+    <linearGradient id="p6" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fde047"/>
+      <stop offset="0.5" stop-color="#fb923c"/>
+      <stop offset="1" stop-color="#dc2626"/>
+    </linearGradient>
+    <linearGradient id="p7" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e879f9"/>
+      <stop offset="0.55" stop-color="#d946ef"/>
+      <stop offset="1" stop-color="#9d174d"/>
+    </linearGradient>
+    <linearGradient id="posterShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#020617" stop-opacity="0"/>
+      <stop offset="1" stop-color="#020617" stop-opacity="0.82"/>
+    </linearGradient>
+    <filter id="winShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#020617" flood-opacity="0.6"/>
+    </filter>
+    <filter id="posterShadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#020617" flood-opacity="0.55"/>
+    </filter>
+    <clipPath id="winClip"><rect x="36" y="32" width="1208" height="696" rx="22"/></clipPath>
+    <clipPath id="heroClip"><rect x="244" y="142" width="968" height="300" rx="22"/></clipPath>
+    <clipPath id="heroPosterClip"><rect x="950" y="169" width="190" height="246" rx="18"/></clipPath>
+    <clipPath id="pc1"><rect x="244" y="508" width="116" height="170" rx="14"/></clipPath>
+    <clipPath id="pc2"><rect x="386" y="508" width="116" height="170" rx="14"/></clipPath>
+    <clipPath id="pc3"><rect x="528" y="508" width="116" height="170" rx="14"/></clipPath>
+    <clipPath id="pc4"><rect x="670" y="508" width="116" height="170" rx="14"/></clipPath>
+    <clipPath id="pc5"><rect x="812" y="508" width="116" height="170" rx="14"/></clipPath>
+    <clipPath id="pc6"><rect x="954" y="508" width="116" height="170" rx="14"/></clipPath>
+    <clipPath id="pc7"><rect x="1096" y="508" width="116" height="170" rx="14"/></clipPath>
+  </defs>
+
+  <!-- 画布 -->
+  <rect width="1280" height="760" fill="url(#pageBg)"/>
+  <rect width="1280" height="760" fill="url(#pageGlowA)"/>
+  <rect width="1280" height="760" fill="url(#pageGlowB)"/>
+  <circle cx="1148" cy="60" r="150" fill="none" stroke="#818cf8" stroke-opacity="0.10" stroke-width="1.2"/>
+  <circle cx="1148" cy="60" r="104" fill="none" stroke="#60a5fa" stroke-opacity="0.10" stroke-width="1.2"/>
+
+  <!-- 应用窗口 -->
+  <g filter="url(#winShadow)">
+    <rect x="36" y="32" width="1208" height="696" rx="22" fill="url(#winBg)"/>
+  </g>
+  <g clip-path="url(#winClip)" font-family="'Segoe UI','Microsoft YaHei UI','PingFang SC','Noto Sans SC',system-ui,sans-serif">
+    <rect x="36" y="32" width="1208" height="696" fill="url(#winBg)"/>
+    <!-- 标题栏 -->
+    <rect x="36" y="32" width="1208" height="40" fill="#0c1326"/>
+    <circle cx="62" cy="52" r="5" fill="#ff6b6b"/>
+    <circle cx="80" cy="52" r="5" fill="#fbbf24"/>
+    <circle cx="98" cy="52" r="5" fill="#34d399"/>
+    <text x="640" y="57" text-anchor="middle" font-size="12" fill="#8296b8">暮光 · 大屏模式</text>
+    <line x1="36" y1="72" x2="1244" y2="72" stroke="#1b2643"/>
+
+    <!-- 侧边栏 -->
+    <rect x="36" y="72" width="176" height="656" fill="#090f1e"/>
+    <line x1="212" y1="72" x2="212" y2="728" stroke="#1b2643"/>
+    <rect x="58" y="92" width="34" height="34" rx="11" fill="url(#brandGrad)"/>
+    <path d="M70 102 L85 109 L70 116 Z" fill="#ffffff"/>
+    <text x="102" y="110" font-size="17" font-weight="700" fill="#f1f5ff">暮光</text>
+    <text x="102" y="124" font-size="8" fill="#7285a8" letter-spacing="1.2">TVBOX DESKTOP</text>
+    <line x1="188" y1="102" x2="188" y2="116" stroke="#5b6d90" stroke-width="1.2"/>
+    <line x1="183" y1="102" x2="193" y2="102" stroke="#5b6d90" stroke-width="1.2"/>
+    <line x1="183" y1="116" x2="193" y2="116" stroke="#5b6d90" stroke-width="1.2"/>
+
+    <!-- 导航：首页（选中） -->
+    <rect x="50" y="149" width="148" height="34" rx="10" fill="url(#navActive)"/>
+    <rect x="64" y="160" width="12" height="12" rx="3.5" fill="#ffffff"/>
+    <text x="90" y="171" font-size="13" font-weight="600" fill="#ffffff">首页</text>
+
+    <!-- 导航：其余项（不同颜色的图标点） -->
+    <rect x="66" y="198" width="9" height="9" rx="2.5" fill="#f472b6"/>
+    <text x="90" y="207" font-size="13" fill="#97a8c7">直播</text>
+    <rect x="66" y="236" width="9" height="9" rx="2.5" fill="#60a5fa"/>
+    <text x="90" y="245" font-size="13" fill="#97a8c7">点播</text>
+    <rect x="66" y="274" width="9" height="9" rx="2.5" fill="#34d399"/>
+    <text x="90" y="283" font-size="13" fill="#97a8c7">本地</text>
+    <rect x="66" y="312" width="9" height="9" rx="2.5" fill="#fbbf24"/>
+    <text x="90" y="321" font-size="13" fill="#97a8c7">下载</text>
+    <rect x="66" y="350" width="9" height="9" rx="2.5" fill="#f87171"/>
+    <text x="90" y="359" font-size="13" fill="#97a8c7">收藏</text>
+    <rect x="66" y="388" width="9" height="9" rx="2.5" fill="#a78bfa"/>
+    <text x="90" y="397" font-size="13" fill="#97a8c7">历史</text>
+    <rect x="66" y="426" width="9" height="9" rx="2.5" fill="#fb7185"/>
+    <text x="90" y="435" font-size="13" fill="#97a8c7">订阅</text>
+    <rect x="66" y="464" width="9" height="9" rx="2.5" fill="#22d3ee"/>
+    <text x="90" y="473" font-size="13" fill="#97a8c7">网盘</text>
+    <line x1="58" y1="622" x2="190" y2="622" stroke="#1c2744"/>
+    <rect x="66" y="646" width="9" height="9" rx="2.5" fill="#64748b"/>
+    <text x="90" y="655" font-size="13" fill="#8294b5">设置</text>
+    <rect x="54" y="684" width="140" height="28" rx="9" fill="#0f1830" stroke="#22325a"/>
+    <circle cx="70" cy="698" r="4" fill="#34d399"/>
+    <text x="82" y="702" font-size="9.5" fill="#8ea0c2">大屏模式 · 已就绪</text>
+
+    <!-- 顶部工具栏 -->
+    <text x="244" y="112" font-size="24" font-weight="700" fill="#f3f6ff">发现</text>
+    <rect x="418" y="86" width="430" height="36" rx="18" fill="#101a33" stroke="#22325a"/>
+    <circle cx="443" cy="104" r="5.5" fill="none" stroke="#6f82a6" stroke-width="1.6"/>
+    <line x1="447" y1="108" x2="452" y2="113" stroke="#6f82a6" stroke-width="1.6" stroke-linecap="round"/>
+    <text x="464" y="109" font-size="12.5" fill="#6f82a6">搜索电影、剧集、直播、网盘…</text>
+    <circle cx="1168" cy="104" r="16" fill="#101a33" stroke="#22325a"/>
+    <circle cx="1168" cy="102" r="4.5" fill="none" stroke="#8ea0c2" stroke-width="1.6"/>
+    <path d="M1159 113 C1161 106.5 1175 106.5 1177 113" fill="none" stroke="#8ea0c2" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="1179" cy="92" r="4" fill="#fb7185"/>
+    <circle cx="1216" cy="104" r="16" fill="url(#avatar)"/>
+    <circle cx="1216" cy="99" r="5" fill="#ffffff" opacity="0.9"/>
+    <path d="M1206 115 C1208.5 107.5 1223.5 107.5 1226 115" fill="#ffffff" opacity="0.86"/>
+
+    <!-- Hero 区 -->
+    <g clip-path="url(#heroClip)">
+      <rect x="244" y="142" width="968" height="300" rx="22" fill="url(#heroGrad)"/>
+      <circle cx="1050" cy="292" r="210" fill="#ffffff" opacity="0.055"/>
+      <circle cx="1050" cy="292" r="150" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1.5"/>
+      <circle cx="1050" cy="292" r="108" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>
+      <circle cx="330" cy="410" r="150" fill="#22d3ee" opacity="0.10"/>
+      <path d="M244 392 C390 328 540 430 704 376 C830 334 964 390 1100 358 C1150 346 1188 350 1212 340 L1212 442 L244 442 Z" fill="#ffffff" opacity="0.045"/>
+      <path d="M780 166 L818 134 L810 188 L846 166 L830 216" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="10" stroke-linecap="round"/>
+
+      <!-- Hero 主海报 -->
+      <g transform="rotate(4 1045 292)">
+        <g clip-path="url(#heroPosterClip)">
+          <rect x="950" y="169" width="190" height="246" fill="url(#heroPoster)"/>
+          <circle cx="1098" cy="224" r="42" fill="#ffffff" opacity="0.34"/>
+          <circle cx="1098" cy="224" r="62" fill="#ffffff" opacity="0.10"/>
+          <path d="M950 348 C984 318 1016 344 1048 326 C1080 308 1104 334 1140 314 L1140 415 L950 415 Z" fill="#4c1d95" opacity="0.50"/>
+          <path d="M950 374 C990 346 1030 370 1066 352 C1098 336 1118 348 1140 338 L1140 415 L950 415 Z" fill="#1e1b4b" opacity="0.55"/>
+          <circle cx="982" cy="204" r="1.8" fill="#ffffff" opacity="0.8"/>
+          <circle cx="1010" cy="190" r="1.2" fill="#ffffff" opacity="0.65"/>
+          <circle cx="1118" cy="188" r="1.6" fill="#ffffff" opacity="0.75"/>
+          <circle cx="1130" cy="214" r="1.1" fill="#ffffff" opacity="0.55"/>
+          <rect x="950" y="300" width="190" height="115" fill="url(#heroShade)"/>
+          <rect x="968" y="185" width="58" height="22" rx="11" fill="#0f172a" fill-opacity="0.48"/>
+          <text x="997" y="200" text-anchor="middle" font-size="9.5" font-weight="600" fill="#ffffff">热播中</text>
+          <text x="972" y="374" font-size="19" font-weight="700" fill="#ffffff">暮色之城</text>
+          <text x="972" y="392" font-size="9.5" fill="#ffe4e6">悬疑 · 都市 · 全网热播</text>
+          <rect x="972" y="400" width="146" height="4" rx="2" fill="#ffffff" opacity="0.22"/>
+          <rect x="972" y="400" width="74" height="4" rx="2" fill="#ffffff" opacity="0.88"/>
+        </g>
+        <rect x="950" y="169" width="190" height="246" rx="18" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.2"/>
+      </g>
+    </g>
+    <!-- Hero 文案 -->
+    <rect x="282" y="172" width="126" height="24" rx="12" fill="#ffffff" fill-opacity="0.16"/>
+    <circle cx="300" cy="184" r="3.2" fill="#a7f3d0"/>
+    <text x="310" y="188" font-size="11" font-weight="600" fill="#eaf2ff">豆瓣实时热榜</text>
+    <text x="282" y="240" font-size="40" font-weight="800" fill="#ffffff" letter-spacing="0.5">今晚，看点什么？</text>
+    <text x="282" y="274" font-size="15" fill="#dbe7ff" opacity="0.92">聚合四类源执行器 · 一个入口看好片、直播与网盘</text>
+    <rect x="282" y="302" width="148" height="42" rx="21" fill="#ffffff"/>
+    <path d="M301 314 L316 323 L301 332 Z" fill="#2f55e6"/>
+    <text x="325" y="329" font-size="13.5" font-weight="700" fill="#1d3dcc">立即播放</text>
+    <rect x="444" y="302" width="140" height="42" rx="21" fill="#ffffff" fill-opacity="0.10" stroke="#ffffff" stroke-opacity="0.36"/>
+    <text x="514" y="329" text-anchor="middle" font-size="13" font-weight="600" fill="#eaf2ff">+ 加入收藏</text>
+
+    <!-- 热门推荐 -->
+    <text x="244" y="489" font-size="18" font-weight="700" fill="#f1f5ff">热门推荐</text>
+    <text x="1212" y="489" text-anchor="end" font-size="12" fill="#7f92b8">查看全部 →</text>
+
+    <!-- 海报 1 -->
+    <g clip-path="url(#pc1)">
+      <rect x="244" y="508" width="116" height="170" fill="url(#p1)"/>
+      <circle cx="330" cy="540" r="32" fill="#ffffff" opacity="0.28"/>
+      <path d="M244 620 C270 590 298 616 322 594 C338 580 352 586 360 582 L360 678 L244 678 Z" fill="#4c1d95" opacity="0.42"/>
+      <circle cx="266" cy="532" r="1.6" fill="#ffffff" opacity="0.8"/>
+      <circle cx="288" cy="522" r="1.2" fill="#ffffff" opacity="0.6"/>
+      <rect x="244" y="612" width="116" height="66" fill="url(#posterShade)"/>
+      <text x="256" y="646" font-size="11" font-weight="600" fill="#ffffff">星海漫游</text>
+      <text x="256" y="660" font-size="8" fill="#fde68a" opacity="0.9">科幻 · 冒险</text>
+    </g>
+
+    <!-- 海报 2 -->
+    <g clip-path="url(#pc2)">
+      <rect x="386" y="508" width="116" height="170" fill="url(#p2)"/>
+      <circle cx="476" cy="540" r="12" fill="#ffffff" opacity="0.65"/>
+      <path d="M386 642 L420 588 L444 618 L464 594 L502 642 L502 678 L386 678 Z" fill="#ffffff" opacity="0.22"/>
+      <path d="M386 658 L430 620 L462 650 L480 636 L502 656 L502 678 L386 678 Z" fill="#0f172a" opacity="0.28"/>
+      <rect x="386" y="612" width="116" height="66" fill="url(#posterShade)"/>
+      <text x="398" y="646" font-size="11" font-weight="600" fill="#ffffff">雾都来信</text>
+      <text x="398" y="660" font-size="8" fill="#bae6fd" opacity="0.95">悬疑 · 剧情</text>
+    </g>
+
+    <!-- 海报 3 -->
+    <g clip-path="url(#pc3)">
+      <rect x="528" y="508" width="116" height="170" fill="url(#p3)"/>
+      <circle cx="604" cy="558" r="44" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="10"/>
+      <circle cx="556" cy="598" r="40" fill="#ffffff" opacity="0.09"/>
+      <path d="M528 544 L644 610 L644 632 L528 566 Z" fill="#ffffff" opacity="0.08"/>
+      <rect x="528" y="612" width="116" height="66" fill="url(#posterShade)"/>
+      <text x="540" y="646" font-size="11" font-weight="600" fill="#ffffff">夏夜放映</text>
+      <text x="540" y="660" font-size="8" fill="#fbcfe8" opacity="0.95">青春 · 爱情</text>
+    </g>
+
+    <!-- 海报 4 -->
+    <g clip-path="url(#pc4)">
+      <rect x="670" y="508" width="116" height="170" fill="url(#p4)"/>
+      <circle cx="752" cy="552" r="24" fill="#ffffff" opacity="0.32"/>
+      <path d="M670 626 C696 598 720 624 744 604 C764 588 778 602 786 596 L786 678 L670 678 Z" fill="#065f46" opacity="0.38"/>
+      <path d="M670 648 C700 626 730 646 752 632 C770 620 778 626 786 624 L786 678 L670 678 Z" fill="#0f172a" opacity="0.24"/>
+      <rect x="670" y="612" width="116" height="66" fill="url(#posterShade)"/>
+      <text x="682" y="646" font-size="11" font-weight="600" fill="#ffffff">山谷回声</text>
+      <text x="682" y="660" font-size="8" fill="#a7f3d0" opacity="0.95">自然 · 治愈</text>
+    </g>
+
+    <!-- 海报 5 -->
+    <g clip-path="url(#pc5)">
+      <rect x="812" y="508" width="116" height="170" fill="url(#p5)"/>
+      <circle cx="884" cy="560" r="40" fill="none" stroke="#ffffff" stroke-opacity="0.30" stroke-width="10"/>
+      <circle cx="896" cy="552" r="36" fill="#0b1122" opacity="0.55"/>
+      <circle cx="838" cy="610" r="2" fill="#ffffff" opacity="0.8"/>
+      <circle cx="860" cy="590" r="1.4" fill="#ffffff" opacity="0.6"/>
+      <circle cx="908" cy="614" r="1.7" fill="#ffffff" opacity="0.75"/>
+      <circle cx="834" cy="574" r="1.2" fill="#ffffff" opacity="0.55"/>
+      <rect x="812" y="612" width="116" height="66" fill="url(#posterShade)"/>
+      <text x="824" y="646" font-size="11" font-weight="600" fill="#ffffff">月球背面</text>
+      <text x="824" y="660" font-size="8" fill="#c4b5fd" opacity="0.95">科幻 · 探索</text>
+    </g>
+
+    <!-- 海报 6 -->
+    <g clip-path="url(#pc6)">
+      <rect x="954" y="508" width="116" height="170" fill="url(#p6)"/>
+      <circle cx="1012" cy="562" r="26" fill="#ffffff" opacity="0.36"/>
+      <path d="M954 614 L980 578 L998 602 L1024 564 L1070 614 L1070 678 L954 678 Z" fill="#7c2d12" opacity="0.32"/>
+      <path d="M954 630 L994 610 L1022 630 L1048 612 L1070 628 L1070 678 L954 678 Z" fill="#0f172a" opacity="0.22"/>
+      <rect x="954" y="612" width="116" height="66" fill="url(#posterShade)"/>
+      <text x="966" y="646" font-size="11" font-weight="600" fill="#ffffff">微光之旅</text>
+      <text x="966" y="660" font-size="8" fill="#fde68a" opacity="0.95">动画 · 成长</text>
+    </g>
+
+    <!-- 海报 7 -->
+    <g clip-path="url(#pc7)">
+      <rect x="1096" y="508" width="116" height="170" fill="url(#p7)"/>
+      <path d="M1096 540 L1212 586 L1212 604 L1096 558 Z" fill="#ffffff" opacity="0.12"/>
+      <path d="M1096 574 L1212 620 L1212 632 L1096 586 Z" fill="#ffffff" opacity="0.08"/>
+      <circle cx="1164" cy="560" r="30" fill="#ffffff" opacity="0.16"/>
+      <rect x="1132" y="550" width="64" height="42" rx="6" fill="#ffffff" opacity="0.24"/>
+      <path d="M1132 554 L1164 576 L1196 554" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2.5"/>
+      <rect x="1096" y="612" width="116" height="66" fill="url(#posterShade)"/>
+      <text x="1108" y="646" font-size="11" font-weight="600" fill="#ffffff">第九封信</text>
+      <text x="1108" y="660" font-size="8" fill="#fbcfe8" opacity="0.95">文艺 · 剧情</text>
+    </g>
+
+    <!-- 底部小字 -->
+    <text x="640" y="712" text-anchor="middle" font-size="9.5" fill="#4f6084" letter-spacing="1.4">MUGUANG TVBOX · 影院深色主题 · 界面风格示意</text>
+  </g>
+  <rect x="36" y="32" width="1208" height="696" rx="22" fill="none" stroke="#2c3b66" stroke-width="1.2"/>
+</svg>
