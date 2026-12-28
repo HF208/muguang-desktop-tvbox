@@ -104,6 +104,9 @@ export function SourcePicker({
   const [selectedLocalKey, setSelectedLocalKey] = useState('')
   const [localMeta, setLocalMeta] = useState<Record<string, LocalFileMeta>>({})
   const [localBusy, setLocalBusy] = useState(false)
+  /** 左列两个来源分区是否展开（默认展开，点击分区标题可收起/展开） */
+  const [onlineOpen, setOnlineOpen] = useState(true)
+  const [localOpen, setLocalOpen] = useState(true)
 
   // 当前选中本地脚本的真实分类
   const [localCats, setLocalCats] = useState<SiteCategory[]>([])
@@ -352,38 +355,57 @@ export function SourcePicker({
             </div>
             <div className="picker__list">
               <div className="picker__group" role="group" aria-label="在线订阅">
-                <div className="picker__group-title">
+                <button
+                  type="button"
+                  className="picker__group-title picker__group-toggle"
+                  onClick={() => setOnlineOpen((v) => !v)}
+                  aria-expanded={onlineOpen}
+                  aria-controls="picker-online-list"
+                  title={onlineOpen ? '收起在线订阅' : '展开在线订阅'}
+                >
                   <span
                     className="picker__group-dot picker__group-dot--online"
                     aria-hidden="true"
                   />
                   <span>在线订阅</span>
                   <span className="picker__group-count">{subs.length}</span>
-                </div>
-                {subs.length === 0 ? (
-                  <div className="picker__group-empty u-dim">暂无在线订阅</div>
-                ) : (
-                  subs.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className={[
-                        'picker__item',
-                        s.id === pickedGroup ? 'is-on' : '',
-                        s.enabled ? '' : 'is-off',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      onClick={() => setPickedGroup(s.id)}
-                      title={s.name}
-                    >
-                      <span className="picker__item-name u-ellipsis">
-                        {s.name || '未命名'}
-                      </span>
-                      {!s.enabled ? <span className="picker__tag">停用</span> : null}
-                    </button>
-                  ))
-                )}
+                  <span
+                    className={`picker__toggle-caret ${onlineOpen ? 'is-open' : ''}`}
+                    aria-hidden="true"
+                  >
+                    ▾
+                  </span>
+                </button>
+                {onlineOpen ? (
+                  <div className="picker__group-body" id="picker-online-list">
+                    {subs.length === 0 ? (
+                      <div className="picker__group-empty u-dim">暂无在线订阅</div>
+                    ) : (
+                      subs.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className={[
+                            'picker__item',
+                            s.id === pickedGroup ? 'is-on' : '',
+                            s.enabled ? '' : 'is-off',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                          onClick={() => setPickedGroup(s.id)}
+                          title={s.name}
+                        >
+                          <span className="picker__item-name u-ellipsis">
+                            {s.name || '未命名'}
+                          </span>
+                          {!s.enabled ? (
+                            <span className="picker__tag">停用</span>
+                          ) : null}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                ) : null}
               </div>
             </div>
             {/* 本地导入固定在左列底部：在线订阅再多也只滚上面的列表，
@@ -395,17 +417,17 @@ export function SourcePicker({
             >
               <button
                 type="button"
-                className={['picker__group-pick', isLocal ? 'is-on' : '']
+                className={[
+                  'picker__group-pick',
+                  'picker__group-toggle',
+                  isLocal ? 'is-on' : '',
+                ]
                   .filter(Boolean)
                   .join(' ')}
-                onClick={() => {
-                  setPickedGroup(LOCAL_SOURCE_ORIGIN)
-                  if (!selectedLocalKey && localSites[0]) {
-                    setSelectedLocalKey(localSites[0].key)
-                  }
-                }}
-                title="本地导入的 py / js 脚本站点"
-                aria-pressed={isLocal}
+                onClick={() => setLocalOpen((v) => !v)}
+                title={localOpen ? '收起本地导入' : '展开本地导入'}
+                aria-expanded={localOpen}
+                aria-controls="picker-local-body"
               >
                 <span
                   className="picker__group-dot picker__group-dot--local"
@@ -413,75 +435,87 @@ export function SourcePicker({
                 />
                 <span className="picker__item-name">本地导入</span>
                 <span className="picker__group-count">{localSites.length}</span>
+                <span
+                  className={`picker__toggle-caret ${localOpen ? 'is-open' : ''}`}
+                  aria-hidden="true"
+                >
+                  ▾
+                </span>
               </button>
 
-              <div className="picker__local-actions">
-                <button
-                  type="button"
-                  className="picker__add-local"
-                  disabled={localBusy}
-                  onClick={() => void addLocalFiles()}
-                  title="选择本机的 .py / .js 脚本导入（可多选）"
-                >
-                  {localBusy ? '正在导入…' : '＋ 添加本地导入'}
-                </button>
-                <button
-                  type="button"
-                  className="picker__add-dir"
-                  disabled={localBusy}
-                  onClick={() => void addLocalDir()}
-                  title="选择一个文件夹，自动导入其中的 .py / .js 脚本"
-                >
-                  文件夹
-                </button>
-              </div>
+              {localOpen ? (
+                <div className="picker__local-body" id="picker-local-body">
+                  <div className="picker__local-actions">
+                    <button
+                      type="button"
+                      className="picker__add-local"
+                      disabled={localBusy}
+                      onClick={() => void addLocalFiles()}
+                      title="选择本机的 .py / .js 脚本导入（可多选）"
+                    >
+                      {localBusy ? '正在导入…' : '＋ 添加本地导入'}
+                    </button>
+                    <button
+                      type="button"
+                      className="picker__add-dir"
+                      disabled={localBusy}
+                      onClick={() => void addLocalDir()}
+                      title="选择一个文件夹，自动导入其中的 .py / .js 脚本"
+                    >
+                      文件夹
+                    </button>
+                  </div>
 
-              {localSites.length === 0 ? (
-                <div className="picker__local-empty u-dim">
-                  尚未导入本地脚本，支持 .py / .js
+                  {localSites.length === 0 ? (
+                    <div className="picker__local-empty u-dim">
+                      尚未导入本地脚本，支持 .py / .js
+                    </div>
+                  ) : (
+                    <div
+                      className="picker__local-list"
+                      role="group"
+                      aria-label="本地导入脚本"
+                    >
+                      {localSites.map((s) => {
+                        const on = isLocal && selectedLocalKey === s.key
+                        const isCurrent = s.key === activeSiteKey
+                        const isPy = s.kind === 'py'
+                        return (
+                          <button
+                            key={s.key}
+                            type="button"
+                            className={[
+                              'picker__local-item',
+                              on ? 'is-on' : '',
+                              isCurrent ? 'is-current' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                            onClick={() => {
+                              setPickedGroup(LOCAL_SOURCE_ORIGIN)
+                              setSelectedLocalKey(s.key)
+                            }}
+                            title={localMeta[s.key]?.path || localFileName(s)}
+                            aria-pressed={on}
+                          >
+                            <span
+                              className={`picker__ext picker__ext--${isPy ? 'py' : 'js'}`}
+                            >
+                              {isPy ? '.py' : '.js'}
+                            </span>
+                            <span className="picker__item-name u-ellipsis">
+                              {localFileName(s)}
+                            </span>
+                            {isCurrent ? (
+                              <span className="picker__tag">当前</span>
+                            ) : null}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div
-                  className="picker__local-list"
-                  role="group"
-                  aria-label="本地导入脚本"
-                >
-                  {localSites.map((s) => {
-                    const on = isLocal && selectedLocalKey === s.key
-                    const isCurrent = s.key === activeSiteKey
-                    const isPy = s.kind === 'py'
-                    return (
-                      <button
-                        key={s.key}
-                        type="button"
-                        className={[
-                          'picker__local-item',
-                          on ? 'is-on' : '',
-                          isCurrent ? 'is-current' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        onClick={() => {
-                          setPickedGroup(LOCAL_SOURCE_ORIGIN)
-                          setSelectedLocalKey(s.key)
-                        }}
-                        title={localMeta[s.key]?.path || localFileName(s)}
-                        aria-pressed={on}
-                      >
-                        <span
-                          className={`picker__ext picker__ext--${isPy ? 'py' : 'js'}`}
-                        >
-                          {isPy ? '.py' : '.js'}
-                        </span>
-                        <span className="picker__item-name u-ellipsis">
-                          {localFileName(s)}
-                        </span>
-                        {isCurrent ? <span className="picker__tag">当前</span> : null}
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
+              ) : null}
             </div>
           </aside>
 

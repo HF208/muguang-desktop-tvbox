@@ -143,6 +143,52 @@
   color: var(--text-3);
 }
 
+/* 分区标题可点击收起/展开 */
+.picker__group-toggle {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.picker__group-toggle:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-2);
+}
+
+.picker__group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.picker__toggle-caret {
+  flex: none;
+  display: inline-block;
+  width: 0.9rem;
+  text-align: center;
+  font-size: 0.76rem;
+  line-height: 1;
+  color: var(--text-3);
+  transform: rotate(-90deg);
+  transition:
+    transform var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.picker__toggle-caret.is-open {
+  transform: rotate(0deg);
+}
+
+.picker__group-toggle:hover .picker__toggle-caret,
+.picker__group-toggle.is-on .picker__toggle-caret {
+  color: var(--text);
+}
+
 .picker__group-dot {
   flex: none;
   width: 0.45rem;
@@ -213,6 +259,13 @@
 
 .picker__group-pick.is-on .picker__item-name {
   color: #fff;
+}
+
+/* 本地分区主体：展开时放添加入口和脚本列表；收起后只留标题行 */
+.picker__local-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* 本地脚本导入入口 + 脚本列表 */

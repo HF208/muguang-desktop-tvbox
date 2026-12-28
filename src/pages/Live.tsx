@@ -87,6 +87,8 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
   const [busySource, setBusySource] = useState('')
   /** 折叠起来的直播源（其下分组不显示）。默认全部折叠 —— 源一多，展开的列表长到没法看。 */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  /** 收起的一级来源分区（在线订阅 / 本地导入）；默认展开，点击分区标题切换 */
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set())
   /**
    * 「折叠状态是否已经种子化」。
    *
@@ -733,6 +735,15 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
     })
   }
 
+  const toggleSection = (id: string) => {
+    setCollapsedSections((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   const renderGroupRow = (g: LiveGroup) => (
     <Focusable
       key={g.id}
@@ -854,61 +865,88 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
                 // 过滤时只显示有命中的分组，避免空标题占满左栏；
                 // 未过滤时两组都显示，本地导入为空也给明确提示。
                 if (filterActive && section.entries.length === 0) return null
+                const sectionCollapsed = collapsedSections.has(section.key)
                 return (
                   <section
                     key={section.key}
                     className={`live__source-section live__source-section--${section.key}`}
                     aria-label={section.label}
                   >
-                    <div className="live__section-head">
+                    <button
+                      type="button"
+                      className="live__section-head"
+                      onClick={() => toggleSection(section.key)}
+                      aria-expanded={!sectionCollapsed}
+                      aria-controls={`live-section-${section.key}`}
+                      title={
+                        sectionCollapsed
+                          ? `展开${section.label}`
+                          : `收起${section.label}`
+                      }
+                    >
+                      <span
+                        className={`live__caret ${sectionCollapsed ? '' : 'is-open'}`}
+                        aria-hidden="true"
+                      >
+                        ▸
+                      </span>
                       <span className="live__section-title">{section.label}</span>
                       <span className="live__section-count u-dim">
                         {section.entries.length} 个源
                       </span>
-                    </div>
-                    {section.entries.length === 0 ? (
-                      <div className="live__section-empty u-dim">{section.empty}</div>
-                    ) : (
-                      section.entries.map((bucket) => {
-                        const isCollapsed = collapsed.has(bucket.id)
-                        const shown = bucket.groups.slice(0, GROUP_RENDER_LIMIT)
-                        return (
-                          <div className="live__bucket" key={bucket.id}>
-                            <button
-                              type="button"
-                              className="live__bucket-head"
-                              onClick={() => toggleCollapse(bucket.id)}
-                              aria-expanded={!isCollapsed}
-                              title={bucket.label}
-                            >
-                              <span
-                                className={`live__caret ${isCollapsed ? '' : 'is-open'}`}
-                                aria-hidden="true"
-                              >
-                                ▸
-                              </span>
-                              <span className="live__bucket-name u-ellipsis">
-                                {bucket.label}
-                              </span>
-                              <span className="live__group-count u-dim">
-                                {bucket.channels}
-                              </span>
-                            </button>
-                            {!isCollapsed ? (
-                              <>
-                                {shown.map((g) => renderGroupRow(g))}
-                                {bucket.groups.length > shown.length ? (
-                                  <div className="live__bucket-more u-dim">
-                                    还有 {bucket.groups.length - shown.length}{' '}
-                                    个分组，用上面的过滤框缩小范围
-                                  </div>
-                                ) : null}
-                              </>
-                            ) : null}
+                    </button>
+                    {!sectionCollapsed ? (
+                      <div
+                        className="live__section-body"
+                        id={`live-section-${section.key}`}
+                      >
+                        {section.entries.length === 0 ? (
+                          <div className="live__section-empty u-dim">
+                            {section.empty}
                           </div>
-                        )
-                      })
-                    )}
+                        ) : (
+                          section.entries.map((bucket) => {
+                            const isCollapsed = collapsed.has(bucket.id)
+                            const shown = bucket.groups.slice(0, GROUP_RENDER_LIMIT)
+                            return (
+                              <div className="live__bucket" key={bucket.id}>
+                                <button
+                                  type="button"
+                                  className="live__bucket-head"
+                                  onClick={() => toggleCollapse(bucket.id)}
+                                  aria-expanded={!isCollapsed}
+                                  title={bucket.label}
+                                >
+                                  <span
+                                    className={`live__caret ${isCollapsed ? '' : 'is-open'}`}
+                                    aria-hidden="true"
+                                  >
+                                    ▸
+                                  </span>
+                                  <span className="live__bucket-name u-ellipsis">
+                                    {bucket.label}
+                                  </span>
+                                  <span className="live__group-count u-dim">
+                                    {bucket.channels}
+                                  </span>
+                                </button>
+                                {!isCollapsed ? (
+                                  <>
+                                    {shown.map((g) => renderGroupRow(g))}
+                                    {bucket.groups.length > shown.length ? (
+                                      <div className="live__bucket-more u-dim">
+                                        还有 {bucket.groups.length - shown.length}{' '}
+                                        个分组，用上面的过滤框缩小范围
+                                      </div>
+                                    ) : null}
+                                  </>
+                                ) : null}
+                              </div>
+                            )
+                          })
+                        )}
+                      </div>
+                    ) : null}
                   </section>
                 )
               })

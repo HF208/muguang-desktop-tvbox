@@ -10,6 +10,7 @@
 //
 // 左栏的职责是「分组导航」，要尽量窄、尽量静。
 // 直播源管理是低频操作（加一次能用很久），常驻在那儿只会挤占分组列表。
+import { useState } from 'react'
 import { Focusable } from './Focusable'
 import { IconAlert, IconPulse, IconRefresh, IconTrash } from './Icons'
 import { Modal } from './Modal'
@@ -54,6 +55,16 @@ export function LiveSourceDialog({
   onClose,
 }: LiveSourceDialogProps) {
   const total = sources.reduce((n, s) => n + s.channelCount, 0)
+  /** 收起的分区（在线订阅 / 本地导入）；默认展开，点击标题切换 */
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
   const onlineSources = sources.filter((s) => !isLocalLiveSource(s))
   const localSources = sources.filter((s) => isLocalLiveSource(s))
   const groups = [
@@ -177,25 +188,45 @@ export function LiveSourceDialog({
         </div>
       ) : (
         <div className="lsd__groups">
-          {groups.map((g) => (
-            <section
-              key={g.key}
-              className={`lsd__group lsd__group--${g.key}`}
-              aria-label={g.label}
-            >
-              <div className="lsd__group-head">
-                <span className="lsd__group-title">{g.label}</span>
-                <span className="lsd__group-count u-dim">
-                  {g.items.length} 个源
-                </span>
-              </div>
-              {g.items.length === 0 ? (
-                <div className="lsd__group-empty u-dim">{g.empty}</div>
-              ) : (
-                <div className="lsd__list">{g.items.map(renderSource)}</div>
-              )}
-            </section>
-          ))}
+          {groups.map((g) => {
+            const gCollapsed = collapsedGroups.has(g.key)
+            return (
+              <section
+                key={g.key}
+                className={`lsd__group lsd__group--${g.key}`}
+                aria-label={g.label}
+              >
+                <button
+                  type="button"
+                  className="lsd__group-head"
+                  onClick={() => toggleGroup(g.key)}
+                  aria-expanded={!gCollapsed}
+                  aria-controls={`lsd-group-${g.key}`}
+                  title={gCollapsed ? `展开${g.label}` : `收起${g.label}`}
+                >
+                  <span
+                    className={`lsd__group-caret ${gCollapsed ? '' : 'is-open'}`}
+                    aria-hidden="true"
+                  >
+                    ▸
+                  </span>
+                  <span className="lsd__group-title">{g.label}</span>
+                  <span className="lsd__group-count u-dim">
+                    {g.items.length} 个源
+                  </span>
+                </button>
+                {!gCollapsed ? (
+                  <div className="lsd__group-body" id={`lsd-group-${g.key}`}>
+                    {g.items.length === 0 ? (
+                      <div className="lsd__group-empty u-dim">{g.empty}</div>
+                    ) : (
+                      <div className="lsd__list">{g.items.map(renderSource)}</div>
+                    )}
+                  </div>
+                ) : null}
+              </section>
+            )
+          })}
         </div>
       )}
     </Modal>
