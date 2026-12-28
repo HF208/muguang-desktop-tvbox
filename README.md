@@ -29,12 +29,12 @@
 
 <div align="center">
 
-[![下载 v0.2.4](https://img.shields.io/badge/⬇_下载_v0.2.4-muguang--v0.2.4.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.4/muguang-v0.2.4.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
+[![下载 v0.2.5](https://img.shields.io/badge/⬇_下载_v0.2.5-muguang--v0.2.5.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.5/muguang-v0.2.5.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
 
 <br />
 
-**最新版本 v0.2.4** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
-MD5 校验：`F662EADA2173672F0DE5B83EA5CB66FE`
+**最新版本 v0.2.5** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
+MD5 校验：`226F45E67521D21608F1E94E50A78E46`
 
 </div>
 
@@ -47,7 +47,7 @@ MD5 校验：`F662EADA2173672F0DE5B83EA5CB66FE`
 > Windows，需先安装 [7-Zip](https://www.7-zip.org/)。
 
 ```diff
-+ 1. 下载 muguang-v0.2.4.7z
++ 1. 下载 muguang-v0.2.5.7z
 + 2. 右键 → 7-Zip → 解压到任意目录
 + 3. 双击 暮光.exe 即可运行（便携版，无需安装）
 ```
@@ -70,7 +70,8 @@ MD5 校验：`F662EADA2173672F0DE5B83EA5CB66FE`
 
 | 版本 | 安装包 | 体积 | MD5 |
 |:---:|:---|:---:|:---:|
-| **v0.2.4（最新）** | [muguang-v0.2.4.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.4/muguang-v0.2.4.7z) | 207.6 MB | `F662EADA2173672F0DE5B83EA5CB66FE` |
+| **v0.2.5（最新）** | [muguang-v0.2.5.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.5/muguang-v0.2.5.7z) | 207.6 MB | `226F45E67521D21608F1E94E50A78E46` |
+| v0.2.4 | [muguang-v0.2.4.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.4/muguang-v0.2.4.7z) | 207.6 MB | `F662EADA2173672F0DE5B83EA5CB66FE` |
 | v0.2.3 | [muguang-v0.2.3.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.3/muguang-v0.2.3.7z) | 207.6 MB | `CEE664EB25FDC8ED3DDDCC6C60D1C456` |
 | v0.2.2 | [muguang-v0.2.2.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.2/muguang-v0.2.2.7z) | 207.6 MB | `641DA1920464F32A575EAA3BBF541DD5` |
 | v0.2.1 | [muguang-v0.2.1.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.1/muguang-v0.2.1.7z) | 207.6 MB | `5CAD3C916B8F4E5B46DDF4E44F30A930` |
@@ -174,7 +175,21 @@ MD5 校验：`F662EADA2173672F0DE5B83EA5CB66FE`
 ## 🆕 更新日志
 
 <details open>
-<summary><b>v0.2.4</b> · 2026/12/28 · 最新发布 · 2 项修复与调整</summary>
+<summary><b>v0.2.5</b> · 2026/12/28 · 最新发布 · 1 项新增功能</summary>
+
+<br />
+
+**1. 直播播放页控制条新增「换台」面板**
+
+- **仅直播可见**：控制条在直播播放时新增「换台」按钮（点播页面不显示该按钮，也不挂载换台面板，点播流程不受影响）。
+- **频道面板**：支持「上一台 / 下一台」快速切换（首尾循环）、按直播分组筛选、搜索频道名或分组名、一键换台；当前频道高亮并标记「正在播放」，大分组仅渲染前 240 项并可用搜索缩小范围。
+- **无缝换台**：通过 `liveResolve` 解析目标频道地址，清空上一台的时长/续播/拖动状态后复用当前内置或 mpv 内核播放；换台过程中有「正在换台…」状态与防重复请求保护，失败时给出明确提示。
+- **记忆同步**：播放页内换台后同样更新上次观看频道，返回直播页会自动定位到新频道；面板搜索框/下拉框输入不会被播放器快捷键拦截。
+
+</details>
+
+<details>
+<summary><b>v0.2.4</b> · 2026/12/28 · 2 项修复与调整</summary>
 
 <br />
 
@@ -362,7 +377,7 @@ flowchart LR
 ## 📋 能力矩阵
 
 <details open>
-<summary><b>已实现能力 · 21 项</b></summary>
+<summary><b>已实现能力 · 22 项</b></summary>
 
 <br />
 
@@ -385,6 +400,7 @@ flowchart LR
 | **网盘直连与凭据自愈**（夸克 / UC / 百度） | ✅ | `src-tauri/src/pandrive.rs`、`pan_cloud.rs`、`commands_pan.rs` |
 | **弹幕**：内置内核弹幕层 + mpv 整集 ASS 字幕轨 | ✅ | `src-tauri/src/danmaku.rs`、`src/lib/danmakuAss.ts` |
 | **本地视频**：中文路径、文件夹连播、双内核切换 | ✅ | `src-tauri/src/localmedia.rs`、`src/pages/Player.tsx` |
+| **直播播放页换台面板**（上一台/下一台、分组筛选、频道搜索、换台记忆） | ✅ | `src/components/LiveChannelPanel.tsx`、`src/pages/Player.tsx` |
 | **本地 py / js 脚本源**（导入文件/文件夹、变成独立站点、切换订阅保留） | ✅ | `src-tauri/src/config/store.rs`、`sidecars/python-host/`、`sidecars/drpy-host/` |
 | **猫爪 Catpaw JS 插件源**（`.js.md5` → 共享 Node 服务 → `/config` + `/spider/...`） | ✅ | `src-tauri/src/runtime/catpaw.rs`、`catpaw_runner.cjs` |
 | Win10 LTSC / 1909 兼容（WebView2 检测 + 安装 + 原生提示） | ✅ | `src-tauri/src/winsupport.rs` |
@@ -393,13 +409,15 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>✅ 验证状态（v0.2.4）</b></summary>
+<summary><b>✅ 验证状态（v0.2.5）</b></summary>
 
 <br />
 
 | 验证项 | 结果 |
 |:---|:---|
 | Rust release 构建 / TypeScript 严格模式 / Vite 生产构建 | ✅ 全部通过 |
+| 直播播放页换台面板（上一台/下一台/分组/搜索/换台） | ✅ 实测通过，换台复用当前内核并记住频道 |
+| 点播页面隔离 | ✅ 点播控制条无换台入口，换台面板不挂载、点播流程无改动 |
 | 本地 py 脚本（模块级 / class Spider / 同目录辅助模块） | ✅ 首页、分类、搜索、详情、播放全链路通过 |
 | 本地 js 脚本（CommonJS / ESM / FongMi 风格） | ✅ 首页、分类、搜索、详情、播放全链路通过 |
 | 关于页外部社群痕迹 | ✅ 群号、按钮、文案、图标与样式已全部删除 |

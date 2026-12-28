@@ -35,6 +35,7 @@ import type { Health, LiveChannel, LiveGroup, LiveSource } from '../lib/types'
 import { errText } from '../lib/types'
 import { onApp } from '../lib/appEvents'
 import { sortChannelsByName } from '../lib/liveSort'
+import { readLastLiveChannelId, rememberLiveChannelId } from '../lib/liveMemory'
 import './Live.css'
 
 /** 每页频道数。60 个一页在 1080p 下一屏 5 行以上，翻页手感最好。 */
@@ -61,6 +62,10 @@ interface LiveProps {
     isLive: boolean
     liveUrl: string
     liveTitle: string
+    /** 当前频道 id（播放页换台面板高亮） */
+    liveChannelId?: string
+    /** 当前可见的直播分组（播放页换台面板使用，与直播页订阅过滤结果一致） */
+    liveGroups?: LiveGroup[]
   }) => void
   toast: PushToast
 }
@@ -125,24 +130,13 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
    *
    * 存在 localStorage：重启软件也要记得。
    */
-  const LAST_CH_KEY = 'mediahub.live.lastChannel.v1'
-  const [lastChannelId, setLastChannelId] = useState<string>(() => {
-    try {
-      return localStorage.getItem(LAST_CH_KEY) ?? ''
-    } catch {
-      return ''
-    }
-  })
+  const [lastChannelId, setLastChannelId] = useState<string>(() => readLastLiveChannelId())
   /** 是否已经做过「自动定位」（只做一次，避免用户手动切换后被拽回去） */
   const restoredRef = useRef(false)
 
   const rememberChannel = useCallback((ch: LiveChannel) => {
     setLastChannelId(ch.id)
-    try {
-      localStorage.setItem(LAST_CH_KEY, ch.id)
-    } catch {
-      /* 隐私模式等场景忽略 */
-    }
+    rememberLiveChannelId(ch.id)
   }, [])
 
   /**
@@ -543,6 +537,8 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
           isLive: true,
           liveUrl: url,
           liveTitle: ch.name,
+          liveChannelId: ch.id,
+          liveGroups: visibleGroups,
         })
       } catch (e) {
         setHealth(ch.id, 'dead')
@@ -552,7 +548,7 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
         setOpening('')
       }
     },
-    [opening, onPlayed, toast, rememberChannel],
+    [opening, onPlayed, toast, rememberChannel, visibleGroups],
   )
 
   // ───────────────────────── EPG ─────────────────────────

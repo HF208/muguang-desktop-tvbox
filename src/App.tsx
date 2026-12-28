@@ -22,7 +22,7 @@ import { PanPage } from './pages/Pan'
 import { SettingsPage } from './pages/Settings'
 import { SubsPage } from './pages/Subs'
 import { VodPage } from './pages/Vod'
-import type { Item } from './lib/types'
+import type { Item, LiveGroup } from './lib/types'
 import './App.css'
 
 type Route =
@@ -89,6 +89,10 @@ type Route =
         liveUrl?: string
         /** 直播台名（标题栏与「正在播」用） */
         liveTitle?: string
+        /** 直播当前频道 id（播放页换台面板高亮） */
+        liveChannelId?: string
+        /** 直播可见分组（仅直播播放使用；点播不带，换台面板绝不会出现） */
+        liveGroups?: LiveGroup[]
       }
     }
 
@@ -164,7 +168,7 @@ export default function App() {
    * 避免「先闪一下首页、再被弹窗盖住」的观感。
    */
   const [termsOk, setTermsOk] = useState<boolean | null>(null)
-  const [ver, setVer] = useState('0.2.4')
+  const [ver, setVer] = useState('0.2.5')
 
   useEffect(() => {
     setTermsOk(hasAcceptedTerms())

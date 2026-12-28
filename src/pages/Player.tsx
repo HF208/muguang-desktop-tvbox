@@ -14,10 +14,12 @@ import { VideoEngine } from '../components/VideoEngine'
 import type { VideoEngineHandle } from '../components/VideoEngine'
 import { DanmakuLayer } from '../components/DanmakuLayer'
 import { EpisodePanel } from '../components/EpisodePanel'
+import { LiveChannelPanel } from '../components/LiveChannelPanel'
 import {
   IconBack,
   IconCamera,
   IconFullscreen,
+  IconLive,
   IconMute,
   IconPause,
   IconPlay,
@@ -54,6 +56,7 @@ import {
   switchCandidates,
   detail,
   play,
+  liveResolve,
   resolveByApi,
   resolvePlayUrl,
   officialStream,
@@ -71,7 +74,8 @@ import {
 } from '../lib/playerEngine'
 import { setPlayerOwnsKeys } from '../lib/keyOwner'
 import { buildDanmakuAss } from '../lib/danmakuAss'
-import type { ParseSpec, PlayerState } from '../lib/types'
+import type { LiveChannel, LiveGroup, ParseSpec, PlayerState } from '../lib/types'
+import { rememberLiveChannelId } from '../lib/liveMemory'
 import { errText } from '../lib/types'
 import './Player.css'
 // 2026-12-23 播放器控制层视觉重设计（仅覆盖外观，不动高度预算）
@@ -122,6 +126,10 @@ interface PlayerProps {
     liveUrl?: string
     /** 直播台名 */
     liveTitle?: string
+    /** 直播当前频道 id（换台面板高亮；点播不带） */
+    liveChannelId?: string
+    /** 直播可见分组（换台面板数据源；点播不带） */
+    liveGroups?: LiveGroup[]
   }
 }
 
@@ -621,6 +629,16 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
   })()
   const needResolve = !liveFromCtx && !!ctxPlayUrl && !isDirectUrl
   const [playUrl, setPlayUrl] = useState(needResolve ? '' : ctxPlayUrl)
+  /** 直播当前台名。换台后更新，标题与 mpv 标题都读它（点播不使用）。 */
+  const [liveTitle, setLiveTitle] = useState(() => ctx?.liveTitle || ctx?.vodName || '直播')
+  /** 直播当前频道 id（换台面板高亮当前项用）。 */
+  const [liveChannelId, setLiveChannelId] = useState(() =>
+    ctx?.liveChannelId || (ctx?.isLive ? ctx?.vodId : '') || '',
+  )
+  /** 换台解析地址中（禁用面板按钮，避免重复切台）。 */
+  const [liveSwitching, setLiveSwitching] = useState(false)
+  /** 换台请求序号：连续点击时只接受最后一次结果。 */
+  const liveSwitchSeqRef = useRef(0)
   /** 源站剧集标识 → 直链的解析中标记（驱动「正在解析」占位） */
   const [resolving, setResolving] = useState(needResolve)
   /**
@@ -915,7 +933,9 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
    * 用**单一枚举**而不是四个独立布尔：这些面板互斥（同时开两个会重叠），
    * 分开管理迟早出现「换源和解析同时显示」的错乱。
    */
-  const [panel, setPanel] = useState<'' | 'skip' | 'switch' | 'parse' | 'danmaku' | 'engine'>('')
+  const [panel, setPanel] = useState<
+    '' | 'skip' | 'switch' | 'parse' | 'danmaku' | 'engine' | 'channels'
+  >('')
 
   /**
    * 悬停隐藏：鼠标离开浮层（功能面板 / 选集面板）600ms 后自动收起。
@@ -938,6 +958,13 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
   }, [clearPanelHideTimer])
   // 卸载时兜底清计时器
   useEffect(() => clearPanelHideTimer, [clearPanelHideTimer])
+  // 卸载时作废仍在途的换台请求，避免返回后还回写状态。
+  useEffect(
+    () => () => {
+      liveSwitchSeqRef.current += 1
+    },
+    [],
+  )
 
   /**
    * 把 `ctx.episodeUrl` 解析成可播直链。
@@ -1402,9 +1429,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
          *
          * 标题也要传台名（原来传的是 ctx.vodName，直播下它可能是空）。
          */
-        const title = liveFromCtx
-          ? ctx?.liveTitle || ctx?.vodName || '直播'
-          : ctx?.vodName ?? ''
+        const title = liveFromCtx ? liveTitle || ctx?.vodName || '直播' : ctx?.vodName ?? ''
         // ## 必须把头一起传下去
         //
         // 早先这里只传 url，`headers` 被丢掉了。而后端 `player_open`
@@ -1503,7 +1528,7 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
       cancelled = true
     }
     // resolving 也进依赖：解析占位期间不报错，地址到账后重跑本 effect 拉起 mpv
-  }, [engine, playUrl, streamHeaders, ctx?.vodName, ctx?.liveTitle, liveFromCtx, resolving, toast])
+  }, [engine, playUrl, streamHeaders, ctx?.vodName, liveTitle, liveFromCtx, resolving, toast])
 
   /**
    * 内置内核：拿到时长后恢复播放位置。
@@ -2974,6 +2999,60 @@ const FAST_FAILED_THRESHOLD = 3
   }, [])
 
   /**
+   * 直播换台：解析新频道地址 → 复用当前内核接着播。
+   *
+   * 只在直播播放上下文可用（liveFromCtx）；点播页面不会渲染换台入口，
+   * 也不会走到这里。换台前清空旧流的时长/续播/拖动状态，新地址交给
+   * 现有内置 / mpv 播放链路（playUrl 变化会自动重挂解码通道或重启 mpv）。
+   */
+  const switchLiveChannel = useCallback(
+    async (ch: LiveChannel) => {
+      if (!liveFromCtx || !ch) return
+      if (ch.id === liveChannelId && playUrl) {
+        setPanel('')
+        return
+      }
+      const seq = liveSwitchSeqRef.current + 1
+      liveSwitchSeqRef.current = seq
+      setLiveSwitching(true)
+      try {
+        const urls = await liveResolve(ch.id)
+        if (liveSwitchSeqRef.current !== seq) return
+        if (urls.length === 0) throw new Error('该频道没有可用线路')
+        const url = urls[0]
+        void uiLog(
+          `[直播换台] ${liveTitle || ctx?.liveTitle || '直播'} → ${ch.name} url=${url.slice(0, 80)}`,
+        )
+        // 新频道是全新媒体：清掉上一台的续播目标、旧时长、旧 headers 与回退记录
+        resetPlaybackForNewMedia()
+        freshMediaProps()
+        setLiveChannelId(ch.id)
+        setLiveTitle(ch.name)
+        setPlayUrl(url)
+        rememberLiveChannelId(ch.id)
+        setPanel('')
+        toast(`已换到「${ch.name}」`, 'info')
+      } catch (e) {
+        if (liveSwitchSeqRef.current === seq) {
+          toast(`频道「${ch.name}」打不开：${errText(e)}`, 'error')
+        }
+      } finally {
+        if (liveSwitchSeqRef.current === seq) setLiveSwitching(false)
+      }
+    },
+    [
+      liveFromCtx,
+      liveChannelId,
+      playUrl,
+      liveTitle,
+      ctx?.liveTitle,
+      resetPlaybackForNewMedia,
+      freshMediaProps,
+      toast,
+    ],
+  )
+
+  /**
    * 切到第 idx 集。
    *
    * ## `episodes[].url` 是源站标识，必须先解析
@@ -3619,6 +3698,19 @@ const FAST_FAILED_THRESHOLD = 3
     }
     const onKey = (ev: KeyboardEvent) => {
       pokeRef.current()
+      // 面板里的搜索框 / 下拉框 / 设置输入框：让控件自己处理键盘（尤其是
+      // 频道搜索要能输入字母和空格），不要被播放器快捷键（A/空格/方向键）拦截。
+      const tgt = ev.target as HTMLElement | null
+      if (
+        tgt &&
+        (tgt.tagName === 'INPUT' ||
+          tgt.tagName === 'TEXTAREA' ||
+          tgt.tagName === 'SELECT' ||
+          tgt.isContentEditable) &&
+        ev.key !== 'Escape'
+      ) {
+        return
+      }
       const step = ev.shiftKey ? 30 : 10
       switch (ev.key) {
         case ' ':
@@ -4179,7 +4271,7 @@ const FAST_FAILED_THRESHOLD = 3
    * 点播才拼集数。
    */
   const headTitle = isLive
-    ? [ctx?.liveTitle || ctx?.vodName || '直播', resolution]
+    ? [liveTitle || ctx?.vodName || '直播', resolution]
         .map((x) => (x ?? '').trim())
         .filter(Boolean)
         .join(' · ')
@@ -4449,18 +4541,27 @@ const FAST_FAILED_THRESHOLD = 3
           onMouseEnter={clearPanelHideTimer}
           onMouseLeave={schedulePanelHide}
         >
-          <div className="psheet__box">
+          <div
+            className={[
+              'psheet__box',
+              panel === 'channels' ? 'psheet__box--channels' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
             <header className="psheet__head">
               <span className="psheet__title">
-                {panel === 'skip'
-                  ? '片头片尾'
-                  : panel === 'switch'
-                    ? '手动换源'
-                    : panel === 'parse'
-                      ? '解析线路'
-                      : panel === 'engine'
-                        ? '播放内核'
-                        : '弹幕'}
+                {panel === 'channels'
+                  ? '换台'
+                  : panel === 'skip'
+                    ? '片头片尾'
+                    : panel === 'switch'
+                      ? '手动换源'
+                      : panel === 'parse'
+                        ? '解析线路'
+                        : panel === 'engine'
+                          ? '播放内核'
+                          : '弹幕'}
               </span>
               <button
                 type="button"
@@ -4473,6 +4574,15 @@ const FAST_FAILED_THRESHOLD = 3
             </header>
 
             <div className="psheet__body">
+              {panel === 'channels' && liveFromCtx ? (
+                <LiveChannelPanel
+                  groups={ctx?.liveGroups ?? []}
+                  currentId={liveChannelId}
+                  busy={liveSwitching}
+                  onPick={(ch) => void switchLiveChannel(ch)}
+                />
+              ) : null}
+
               {panel === 'skip' ? (
                 <SkipSettings
                   intro={introSec}
@@ -4874,6 +4984,23 @@ const FAST_FAILED_THRESHOLD = 3
             >
               {paused ? <IconPlay size={24} /> : <IconPause size={24} />}
             </Focusable>
+
+            {/* 直播专属：换台面板。点播不渲染此按钮，也不会打开 channels 面板。 */}
+            {liveFromCtx ? (
+              <Focusable
+                id="player-live-channels"
+                group="chrome"
+                className={['player__icon-btn', panel === 'channels' ? 'is-on' : ''].join(' ')}
+                onActivate={() => {
+                  setEpPanelOpen(false)
+                  setPanel((p) => (p === 'channels' ? '' : 'channels'))
+                }}
+                ariaLabel="换台"
+                title="换台"
+              >
+                <IconLive size={20} />
+              </Focusable>
+            ) : null}
 
             {!isLive && episodes.length > 1 ? (
               <Focusable
