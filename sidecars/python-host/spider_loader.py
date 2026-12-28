@@ -33,6 +33,7 @@ class LoadedSpider:
     def __init__(self, api: str = "", module: Any = None):
         self.api = api
         self.module = module
+        self.instance: Any = None
         self.funcs: dict[str, Callable] = {}
         self.capabilities: list[str] = []
 
@@ -44,11 +45,20 @@ class LoadedSpider:
         fn = self.funcs.get(method)
         if fn is None:
             raise KeyError(method)
-        return _invoke(fn, args, params)
+        return _invoke(fn, args, params, method)
 
 
-def _invoke(fn: Callable, args: tuple, params: dict) -> Any:
-    """按形参个数自适应调用：0 个形参不带参，1 个形参传整个 params dict，否则按位置传。"""
+def _invoke(fn: Callable, args: tuple, params: dict, method: str = "") -> Any:
+    """按形参名自适应调用 TVBox / catvod 两种风格的源方法。
+
+    仅按位置传参是不够的：
+      * Python TVBox 的 `searchContent(key, quick, pg)` 与宿主统一顺序
+        `(key, page, quick)` 不同（中间两个参数是反的）；
+      * `detailContent(ids)` 的 `ids` 标准是**列表**，而统一调用层只有单个 id；
+      * `playerContent(flag, id, vipFlags)` 的 `flag` 是线路名、`id` 是剧集地址；
+      * 少数源写成 `search(params)`，要传整个 params dict。
+    这里按形参名映射，认不出的名字再退回位置传参。
+    """
     try:
         sig = inspect.signature(fn)
         positional = [
@@ -59,16 +69,44 @@ def _invoke(fn: Callable, args: tuple, params: dict) -> Any:
     except (TypeError, ValueError):
         return fn(*args)
 
-    if has_varargs or len(positional) >= len(args):
+    if has_varargs:
         return fn(*args)
-    if len(positional) == 1:
-        name = positional[0].name.lower()
-        if name in _SINGLE_DICT_HINT:
-            return fn(params)
-        return fn(args[0] if args else params)
-    if len(positional) == 0:
+    if not positional:
         return fn()
-    return fn(*args[: len(positional)])
+    if len(positional) == 1 and len(args) == 1:
+        name = positional[0].name.lower()
+        if name in ("params", "p", "opt", "ctx", "options"):
+            return fn(params)
+
+    mapped = []
+    for i in range(min(len(positional), len(args))):
+        n = positional[i].name.lower()
+        if n in ("key", "wd", "word", "keyword", "kw"):
+            val = params.get("key", args[0] if args else "")
+        elif n in ("quick", "f", "is_quick"):
+            val = params.get("quick", args[2] if len(args) > 2 else False)
+        elif n in ("pg", "page", "pageno"):
+            val = params.get("page", args[1] if len(args) > 1 else 1)
+        elif n in ("tid", "type", "type_id", "typeid"):
+            val = params.get("tid", args[0] if args else "")
+        elif n in ("filter", "filt", "filters"):
+            # 分类的 filter 是 bool；homeContent(filter) 无参时用 False。
+            val = args[2] if len(args) > 2 else False
+        elif n in ("extend", "ext", "filters_map"):
+            val = args[3] if len(args) > 3 else {}
+        elif n == "ids":
+            base = params.get("id", params.get("vid", args[0] if args else ""))
+            val = base if isinstance(base, (list, tuple)) else ([base] if base not in (None, "") else [])
+        elif n in ("id", "vid"):
+            val = params.get("id") or params.get("vid") or (args[0] if args else "")
+        elif n in ("flag", "playflag", "play_flag", "line"):
+            val = params.get("flag", args[0] if args else "")
+        elif n in ("vipflags", "vip_flags", "viplist"):
+            val = args[2] if len(args) > 2 else []
+        else:
+            val = args[i]
+        mapped.append(val)
+    return fn(*mapped)
 
 
 def _module_name_for(path: str) -> str:
@@ -170,8 +208,11 @@ def load(config: dict, work_dir: str = "", base_dir: str = "") -> LoadedSpider:
             return spider
         module = importlib.util.module_from_spec(spec)
         # 让源里 `import compat` / `from compat import *` 能解析到宿主目录
-        if base_dir and base_dir not in sys.path:
-            sys.path.insert(0, base_dir)
+        # 以及源脚本旁边自己的辅助模块（本地导入时很常见）。
+        script_dir = os.path.dirname(os.path.abspath(path))
+        for p in (base_dir, script_dir):
+            if p and p not in sys.path:
+                sys.path.insert(0, p)
         sys.modules[name] = module
         spec.loader.exec_module(module)
     except BaseException as exc:  # noqa: BLE001 - 源可能 sys.exit / 抛任何东西
@@ -190,6 +231,24 @@ def load(config: dict, work_dir: str = "", base_dir: str = "") -> LoadedSpider:
             instance = None
 
     if instance is not None:
+        spider.instance = instance
+        # ## 本地源也要调用 init(ext)
+        #
+        # 远程分支一直有这一步，本地分支却漏了。TVBox 的 py 源几乎都在
+        # init() 里初始化域名/token/自检；不调用的话 `self.xxx` 全是缺省，
+        # 首页/分类/搜索/详情要么空要么直接 AttributeError。
+        ext = str((config or {}).get("ext") or "")
+        init_fn = getattr(instance, "init", None)
+        if callable(init_fn):
+            try:
+                init_fn(ext)
+            except TypeError:
+                try:
+                    init_fn()
+                except BaseException as exc:  # noqa: BLE001
+                    LOG.warning("local spider init() failed: %s: %s", type(exc).__name__, exc)
+            except BaseException as exc:  # noqa: BLE001
+                LOG.warning("local spider init() failed: %s: %s", type(exc).__name__, exc)
         _bind_functions(instance, spider)
     if not spider.capabilities:
         _bind_functions(module, spider)
@@ -409,6 +468,7 @@ def _load_remote(api: str, spider: LoadedSpider, work_dir: str = "") -> LoadedSp
             instance = None
 
     if instance is not None:
+        spider.instance = instance
         _bind_functions(instance, spider)
     if not spider.capabilities:
         _bind_functions(module, spider)

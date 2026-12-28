@@ -140,7 +140,25 @@ function useAsyncReq() {
   }
 }
 
-export const CAPABILITIES = ['search', 'detail', 'play'];
+/**
+ * 宿主能力 → 源侧可能使用的方法名（按优先级）。
+ *
+ * TVBox 生态有两套命名：
+ *   · drpy / FongMi JS：search / detail / play / home / category
+ *   · 经典 TVBox Python/JS 爬虫：searchContent / detailContent /
+ *     playerContent / homeContent / categoryContent
+ * 以前这里只认 `search/detail/play` 三个名字，且不认 *Content 别名，
+ * 本机导入的经典 JS 爬虫因此全部被判成「exports none of search/detail/play」
+ * → capabilities 为空 → 站点不可用。现在两套名字统一绑定到规范能力名。
+ */
+export const METHOD_ALIASES = {
+  search: ['search', 'searchContent'],
+  detail: ['detail', 'detailContent'],
+  play: ['play', 'playerContent', 'player'],
+  home: ['home', 'homeContent', 'homeVideoContent', 'homeVideos'],
+  category: ['category', 'categoryContent'],
+};
+export const CAPABILITIES = Object.keys(METHOD_ALIASES);
 
 /** 一次 __init 的产物。 */
 export class LoadedSpider {
@@ -607,11 +625,15 @@ function wrapExports(mod) {
   candidates.push(mod);
 
   for (const target of candidates) {
-    for (const cap of CAPABILITIES) {
-      if (!spider.funcs[cap] && typeof target?.[cap] === 'function') {
-        // 保存接收者而非 bind，保证 toString() 仍能看到源码里的形参名
-        spider.funcs[cap] = target[cap];
-        spider.receivers[cap] = target;
+    for (const [cap, aliases] of Object.entries(METHOD_ALIASES)) {
+      if (spider.funcs[cap]) continue;
+      for (const name of aliases) {
+        if (typeof target?.[name] === 'function') {
+          // 保存接收者而非 bind，保证 toString() 仍能看到源码里的形参名
+          spider.funcs[cap] = target[name];
+          spider.receivers[cap] = target;
+          break;
+        }
       }
     }
   }
@@ -1079,8 +1101,18 @@ export async function invoke(spider, method, args, paramsDict) {
           return paramsDict.page ?? args[1];
         case 'quick': case 'f':
           return paramsDict.quick ?? args[2];
-        case 'id': case 'ids': case 'vid': case 'flag':
+        case 'flag':
+          return paramsDict.flag ?? args[0];
+        case 'ids': {
+          // TVBox 经典 detailContent(ids) 要的是 id 列表；
+          // FongMi JS 的 detail(id) 形参名是 id（不走这里）。
+          const base = paramsDict.id ?? paramsDict.vid ?? args[0] ?? '';
+          return Array.isArray(base) ? base : [base];
+        }
+        case 'id': case 'vid':
           return paramsDict.id ?? paramsDict.flag ?? args[0];
+        case 'vipflags': case 'vipFlags': case 'vip_flags':
+          return args[2] ?? [];
         default:
           return args[i];
       }

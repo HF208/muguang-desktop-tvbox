@@ -520,7 +520,7 @@ class Host {
     if (!flag) throw Object.assign(new Error('params.flag is required'), { code: 'BAD_PARAMS' });
     const id = asStr(params.id);
 
-    let raw = await invoke(spider, 'play', [flag, id], { flag, id, url: flag, playUrl: flag });
+    let raw = await invoke(spider, 'play', [flag, id, []], { flag, id, vipFlags: [], url: flag, playUrl: flag });
     raw = maybeParseJson(raw);
 
     // ## 三种返回形态都要认
@@ -593,23 +593,44 @@ class Host {
    */
   async home() {
     const spider = this.requireSpider('home', false);
-    for (const name of ['home', 'homeContent', 'homeVideoContent']) {
-      let raw;
-      try {
-        raw = await invoke(spider, name, [], {});
-      } catch {
-        continue;
-      }
-      if (!raw) continue;
-      if (Array.isArray(raw)) return { list: normItems(raw) };
-      if (typeof raw === 'object') {
-        if (Array.isArray(raw.list)) {
-          return { ...raw, list: normItems(raw.list) };
+    let out = null;
+    try {
+      const raw = await invoke(spider, 'home', [], {});
+      if (Array.isArray(raw)) out = { list: normItems(raw) };
+      else if (raw && typeof raw === 'object') out = { ...raw, list: Array.isArray(raw.list) ? normItems(raw.list) : [] };
+    } catch (err) {
+      log('WARN', `home 调用失败：${err?.message || err}`);
+    }
+    if (out && out.list.length) return out;
+
+    // 经典 TVBox JS 源常把「分类」放在 homeContent、把「首页视频」放在
+    // homeVideoContent/homeVod。规范绑定只会选到其中一个，这里补一次合并，
+    // 与 Python 宿主行为对齐（否则界面只有分类、首页空）。
+    const targets = [spider.module?.default, spider.module].filter(Boolean);
+    for (const name of ['homeVideoContent', 'homeVideos', 'homeVod']) {
+      let fn = null;
+      let recv = null;
+      for (const t of targets) {
+        if (typeof t?.[name] === 'function') {
+          fn = t[name];
+          recv = t;
+          break;
         }
-        return raw;
+      }
+      if (!fn || spider.funcs.home === fn) continue;
+      try {
+        const raw = await invoke({ funcs: { [name]: fn }, receivers: { [name]: recv } }, name, [], {});
+        const list = Array.isArray(raw) ? raw : Array.isArray(raw?.list) ? raw.list : [];
+        if (list.length) {
+          out = { ...(out && typeof out === 'object' ? out : {}), list: normItems(list) };
+          log('INFO', `home: ${name} filled ${list.length} items`);
+          return out;
+        }
+      } catch (err) {
+        log('DEBUG', `${name} failed: ${err?.message || err}`);
       }
     }
-    return { list: [] };
+    return out || { list: [] };
   }
 
   /**

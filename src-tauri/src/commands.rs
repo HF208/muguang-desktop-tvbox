@@ -1556,8 +1556,17 @@ pub async fn play(
     // 直接返回空串 —— 日志表现就是「源返回 play：url=Null → 播放 ok：0 条地址」。
     // 前端现在会带上 line（来自 `vod_play_from` 的线路名）；缺失时保持旧行为，
     // 非 JAR 运行时（py/js/采集站）仍把剧集标识当 flag，不受影响。
-    let is_jar = rt.spec().kind == RuntimeKind::Jar;
-    let play_flag = jar_play_flag(line.as_deref(), &flag, is_jar);
+    // TVBox 约定的 playerContent(flag, id) / play(flag, id) 里：
+    //   flag = 线路名（vod_play_from），id = 本集地址/标识。
+    // JAR 源一直按这个约定传；Python 与 JS（含本地导入的经典爬虫脚本）
+    // 也需要线路名，否则 playerContent 里按 flag 选线路的逻辑失效，
+    // 只认 flag 当地址的源还会直接取不到流。drpy 引擎仍沿用旧的
+    // 「flag=剧集地址」约定。
+    let use_line_flag = matches!(
+        rt.spec().kind,
+        RuntimeKind::Jar | RuntimeKind::Py | RuntimeKind::Js
+    );
+    let play_flag = jar_play_flag(line.as_deref(), &flag, use_line_flag);
     let res = rt.play(&play_flag, Some(&flag)).await;
     let elapsed = (crate::runtime::sidecar::now_ms() - started) as u64;
     state
@@ -4767,18 +4776,8 @@ pub struct UpdateInfo {
 ///
 /// 只在编译期常量里，不走网络：GitHub 被限流/离线时也能看到「这版改了什么」。
 pub const RELEASE_NOTES: &[&str] = &[
-    "订阅新增猫爪（Catpaw）JS 源支持：可直接填写 .js.md5 地址，软件自动下载去 .md5 后的 JS 并校验 MD5，启动共享本地插件服务读取 /config，把返回的全部站点接入点播、分类、搜索、详情与播放",
-    "播放器：默认内核改回内置（交互最顺），解码失败（H.265 / AV1 / 私有协议等）时自动切到 mpv 并保留当前进度；自动回退只记本片，不会改变全局默认",
-    "本地视频无法连播：修复内置内核「本集结束」标记只初始化一次、第一集之后不再触发自动下一集的问题；mpv 内核的自动跳集记录也随换集归零，本地文件夹两台内核均可连续播放",
-    "网盘站点修复（重要）：订阅里的网盘站点（夸克 / UC / 百度 / 123 云盘 等）以前点进去打不开、没有选集。根因是宿主把网盘源的 JSON 复合 id 按逗号拆成多段交给详情接口，源直接抛异常；现已按单条结构化 id 传递，详情与播放恢复正常",
-    "网盘站点支持进文件夹：列表区分「文件夹 / 文件」，点文件夹进入下一层，顶部有「返回上一级」；从播放页返回后仍停在原目录，文件夹不再被当成影片打开空详情页",
-    "网盘凭据自愈：启动时、以及每次调用网盘源之前，都会把「网盘」面板里已登录的账号落成源需要的 cookie 文件；临时目录被系统清理后自动补齐，不再出现「明明登录了却提示未登录」",
-    "点播分类：只有子分类、没有父分类的站点不再强制造「电影 / 动漫 / 其他」父级，站点返回的分类原样平铺，每个都能直接点开",
-    "搜索：切换订阅后按新订阅重新搜索，不再显示上一个订阅的结果，迟到的旧订阅结果会被丢弃",
-    "订阅：支持导入本地 py / js 脚本源（选文件夹递归扫描，或直接多选脚本文件），随订阅切换保留",
-    "直播：支持选择本地文件作为直播源；频道按自然序排列（CCTV-2 排在 CCTV-10 前，中文按拼音）；新增直播源后自动填入路径",
-    "本地视频：修复中文路径无法播放；内置内核解码失败时自动切到 mpv，切换内核后从原进度接着播",
-    "界面：分页「上一页 / 下一页 / 首页 / 跳转」按钮恢复手型光标；网盘文件夹卡片加「文件夹」标识",
+    "本地脚本源修复：导入本地 py / js 后无法使用——Python 宿主补齐 init(ext)、同目录依赖导入、searchContent/detailContent(ids)/playerContent 参数适配；Node 宿主补齐 TVBox 方法别名、分体首页合并、详情数组参数与线路名/剧集地址传参；本地脚本可正常浏览、分类、搜索、看详情和播放",
+    "移除关于页外部社群入口：删除群号、复制按钮、提示文案、相关图标与样式，只保留开源仓库与版本更新入口",
 ];
 
 /// 发布入口的序列化形态。

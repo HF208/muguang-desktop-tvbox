@@ -575,10 +575,15 @@ class Host:
         out = dict(obj) if isinstance(obj, dict) else {}
         if not items:
             for alt in ("homeVideoContent", "homeVideos"):
-                fn = getattr(spider.module, alt, None) if spider.module is not None else None
-                if not callable(fn):
-                    fn = getattr(spider, alt, None)
-                if not callable(fn):
+                fn = None
+                # 类形态（class Spider(Spider)）必须从实例取方法；从 module
+                # 取到的是未绑定的函数，调用时缺 self 会失败。
+                for src in (getattr(spider, "instance", None), spider.module):
+                    cand = getattr(src, alt, None) if src is not None else None
+                    if callable(cand):
+                        fn = cand
+                        break
+                if fn is None:
                     continue
                 try:
                     alt_raw = _call_home(fn)

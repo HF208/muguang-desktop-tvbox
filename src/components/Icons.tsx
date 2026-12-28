@@ -236,23 +236,6 @@ export const IconExternal = (p: IconProps) => (
   </svg>
 )
 
-/** 群组：两个抽象人形，表示「交流群」 */
-export const IconGroup = (p: IconProps) => (
-  <svg {...base(p)}>
-    <circle cx="9" cy="8" r="3.2" />
-    <path d="M2.8 20c0-3.4 2.8-5.6 6.2-5.6s6.2 2.2 6.2 5.6" />
-    <circle cx="17.2" cy="9.2" r="2.4" />
-    <path d="M16.4 14.6c2.9.2 4.8 2.1 4.8 5.4" />
-  </svg>
-)
-
-/** 复制：两张叠放的纸 */
-export const IconCopy = (p: IconProps) => (
-  <svg {...base(p)}>
-    <rect x="9" y="9" width="11" height="11" rx="2" />
-    <path d="M15 5.5A1.5 1.5 0 0 0 13.5 4h-8A1.5 1.5 0 0 0 4 5.5v8A1.5 1.5 0 0 0 5.5 15" />
-  </svg>
-)
 // ───────── 播放器增强功能图标 ─────────
 
 /** 上一集：双箭头向左 + 竖线 */

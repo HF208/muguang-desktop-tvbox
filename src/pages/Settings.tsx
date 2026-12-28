@@ -2,10 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Focusable } from '../components/Focusable'
 import {
-  IconCopy,
   IconDownload,
   IconExternal,
-  IconGroup,
   IconPulse,
   IconRefresh,
 } from '../components/Icons'
@@ -538,8 +536,6 @@ function LogsPanel({ toast }: { toast: PushToast }) {
 
 /* ───────────────────── 关于 ───────────────────── */
 
-/** 官方 QQ 群。 */
-const QQ_GROUP = '1125288690'
 function AboutPanel({ toast }: { toast: PushToast }) {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [report, setReport] = useState('')
@@ -615,15 +611,6 @@ function AboutPanel({ toast }: { toast: PushToast }) {
       toast(errText(e), 'error')
     } finally {
       setChecking(false)
-    }
-  }
-
-  const copyQQ = async () => {
-    try {
-      await navigator.clipboard.writeText(QQ_GROUP)
-      toast(`已复制 QQ 群号 ${QQ_GROUP}`, 'ok')
-    } catch {
-      toast(`QQ 群号：${QQ_GROUP}`, 'info')
     }
   }
 
@@ -729,7 +716,7 @@ function AboutPanel({ toast }: { toast: PushToast }) {
         </section>
       ) : null}
 
-      {/* ── 双列：软件合集 / QQ 群 ── */}
+      {/* ── 软件合集 / 开源仓库 ── */}
       <div className="about__grid">
         <section className="about__tile">
           <div className="about__tile-head">
@@ -770,34 +757,6 @@ function AboutPanel({ toast }: { toast: PushToast }) {
           </div>
         </section>
 
-        <section className="about__tile">
-          <div className="about__tile-head">
-            <span className="about__tile-icon">
-              <IconGroup size={18} />
-            </span>
-            <div className="about__tile-title">
-              <h4>官方 QQ 群</h4>
-              <p className="u-dim">反馈 / 通知 / 交流</p>
-            </div>
-          </div>
-          <p className="about__tile-desc">
-            问题反馈、新版本通知、订阅与源的经验交流都在这里。
-          </p>
-          <div className="about__tile-foot">
-            <span className="about__qq" title="点击复制">
-              {QQ_GROUP}
-            </span>
-            <Focusable
-              id="set-copy-qq"
-              group="panel"
-              className="btn btn--ghost about__tile-btn"
-              onActivate={() => void copyQQ()}
-            >
-              <IconCopy size={15} />
-              复制
-            </Focusable>
-          </div>
-        </section>
       </div>
 
       {/* ── 环境信息 ── */}

@@ -166,9 +166,9 @@
 /* ─────────────────────────────────────────────
  * 关于页：Hero + 双列磁贴
  *
- * 设计意图：关于页要一眼看出「这是什么版本、去哪更新、出问题找谁」。
- * 所以最上面放 Hero（品牌 + 版本 + 主行动），中间两张磁贴并排
- * （更新 / 群），环境信息压到下面 —— 那是排障时才看的内容。
+ * 设计意图：关于页要一眼看出「这是什么版本、去哪更新、源码在哪里」。
+ * 所以最上面放 Hero（品牌 + 版本 + 主行动），中间磁贴放
+ * 更新 / 开源仓库入口，环境信息压到下面 —— 那是排障时才看的内容。
  * 颜色全部走 tokens，六个主题自动适配。
  * ───────────────────────────────────────────── */
 
@@ -456,21 +456,6 @@
   min-height: 2.15rem;
   padding: 0 0.85rem;
   font-size: 0.875rem;
-}
-
-/* QQ 群号：等宽数字、可选可复制 */
-.about__qq {
-  font-family: var(--mono);
-  font-size: 1.0625rem;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  color: var(--text);
-  padding: 0.2rem 0.65rem;
-  border-radius: var(--r-btn);
-  background: var(--card);
-  border: 1px solid var(--line-soft);
-  user-select: all;
-  cursor: text;
 }
 
 /* 窄窗口：Hero 纵向排，主按钮占满 */
