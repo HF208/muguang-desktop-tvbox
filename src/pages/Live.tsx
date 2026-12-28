@@ -36,6 +36,7 @@ import { errText } from '../lib/types'
 import { onApp } from '../lib/appEvents'
 import { sortChannelsByName } from '../lib/liveSort'
 import { readLastLiveChannelId, rememberLiveChannelId } from '../lib/liveMemory'
+import { isLocalLiveSource } from '../lib/liveSourceKind'
 import './Live.css'
 
 /** 每页频道数。60 个一页在 1080p 下一屏 5 行以上，翻页手感最好。 */
@@ -338,11 +339,21 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
 
   const tree = useMemo(() => {
     const kw = groupFilter.trim().toLowerCase()
-    const buckets = new Map<string, { label: string; groups: LiveGroup[] }>()
+    const buckets = new Map<
+      string,
+      { label: string; groups: LiveGroup[]; section: 'online' | 'local' }
+    >()
 
     for (const s of sources) {
-      buckets.set(s.id, { label: sourceLabel(s), groups: [] })
+      buckets.set(s.id, {
+        label: sourceLabel(s),
+        groups: [],
+        section: isLocalLiveSource(s) ? 'local' : 'online',
+      })
     }
+    const localSourceIds = new Set(
+      sources.filter((s) => isLocalLiveSource(s)).map((s) => s.id),
+    )
 
     for (const g of visibleGroups) {
       const owner = ownerOf(g)
@@ -350,6 +361,9 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
         buckets.set(owner, {
           label: owner.startsWith('src:') ? owner.slice(4) : '订阅自带',
           groups: [],
+          // 订阅自带的分组归「在线订阅」；极端情况下独立本地源的
+          // 分组没落到源 id 上时，按 origin 再兜底认一次本地归属。
+          section: localSourceIds.has(g.origin || '') ? 'local' : 'online',
         })
       }
       const b = buckets.get(owner)!
@@ -374,9 +388,29 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
       id,
       label: b.label,
       groups: b.groups,
+      section: b.section,
       channels: b.groups.reduce((n, g) => n + g.channels.length, 0),
     }))
   }, [visibleGroups, sources, groupFilter, ownerOf])
+
+  /** 左栏一级分组：在线订阅（含订阅自带与在线直播源）/ 本地导入（本地 m3u、txt 文件） */
+  const treeSections = useMemo(
+    () => [
+      {
+        key: 'online' as const,
+        label: '在线订阅',
+        empty: '暂无在线直播源',
+        entries: tree.filter((b) => b.section === 'online'),
+      },
+      {
+        key: 'local' as const,
+        label: '本地导入',
+        empty: '暂无本地导入直播源',
+        entries: tree.filter((b) => b.section === 'local'),
+      },
+    ],
+    [tree],
+  )
 
   const active = useMemo(() => visibleGroups.find((g) => g.id === groupId), [visibleGroups, groupId])
 
@@ -816,38 +850,66 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
                 )}
               </div>
             ) : (
-              tree.map((bucket) => {
-                const isCollapsed = collapsed.has(bucket.id)
-                const shown = bucket.groups.slice(0, GROUP_RENDER_LIMIT)
+              treeSections.map((section) => {
+                // 过滤时只显示有命中的分组，避免空标题占满左栏；
+                // 未过滤时两组都显示，本地导入为空也给明确提示。
+                if (filterActive && section.entries.length === 0) return null
                 return (
-                  <div className="live__bucket" key={bucket.id}>
-                    <button
-                      type="button"
-                      className="live__bucket-head"
-                      onClick={() => toggleCollapse(bucket.id)}
-                      aria-expanded={!isCollapsed}
-                      title={bucket.label}
-                    >
-                      <span
-                        className={`live__caret ${isCollapsed ? '' : 'is-open'}`}
-                        aria-hidden="true"
-                      >
-                        ▸
+                  <section
+                    key={section.key}
+                    className={`live__source-section live__source-section--${section.key}`}
+                    aria-label={section.label}
+                  >
+                    <div className="live__section-head">
+                      <span className="live__section-title">{section.label}</span>
+                      <span className="live__section-count u-dim">
+                        {section.entries.length} 个源
                       </span>
-                      <span className="live__bucket-name u-ellipsis">{bucket.label}</span>
-                      <span className="live__group-count u-dim">{bucket.channels}</span>
-                    </button>
-                    {!isCollapsed ? (
-                      <>
-                        {shown.map((g) => renderGroupRow(g))}
-                        {bucket.groups.length > shown.length ? (
-                          <div className="live__bucket-more u-dim">
-                            还有 {bucket.groups.length - shown.length} 个分组，用上面的过滤框缩小范围
+                    </div>
+                    {section.entries.length === 0 ? (
+                      <div className="live__section-empty u-dim">{section.empty}</div>
+                    ) : (
+                      section.entries.map((bucket) => {
+                        const isCollapsed = collapsed.has(bucket.id)
+                        const shown = bucket.groups.slice(0, GROUP_RENDER_LIMIT)
+                        return (
+                          <div className="live__bucket" key={bucket.id}>
+                            <button
+                              type="button"
+                              className="live__bucket-head"
+                              onClick={() => toggleCollapse(bucket.id)}
+                              aria-expanded={!isCollapsed}
+                              title={bucket.label}
+                            >
+                              <span
+                                className={`live__caret ${isCollapsed ? '' : 'is-open'}`}
+                                aria-hidden="true"
+                              >
+                                ▸
+                              </span>
+                              <span className="live__bucket-name u-ellipsis">
+                                {bucket.label}
+                              </span>
+                              <span className="live__group-count u-dim">
+                                {bucket.channels}
+                              </span>
+                            </button>
+                            {!isCollapsed ? (
+                              <>
+                                {shown.map((g) => renderGroupRow(g))}
+                                {bucket.groups.length > shown.length ? (
+                                  <div className="live__bucket-more u-dim">
+                                    还有 {bucket.groups.length - shown.length}{' '}
+                                    个分组，用上面的过滤框缩小范围
+                                  </div>
+                                ) : null}
+                              </>
+                            ) : null}
                           </div>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </div>
+                        )
+                      })
+                    )}
+                  </section>
                 )
               })
             )}

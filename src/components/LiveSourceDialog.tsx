@@ -14,6 +14,7 @@ import { Focusable } from './Focusable'
 import { IconAlert, IconPulse, IconRefresh, IconTrash } from './Icons'
 import { Modal } from './Modal'
 import type { LiveSource } from '../lib/types'
+import { isLocalLiveSource } from '../lib/liveSourceKind'
 import './LiveSourceDialog.css'
 
 interface LiveSourceDialogProps {
@@ -53,6 +54,98 @@ export function LiveSourceDialog({
   onClose,
 }: LiveSourceDialogProps) {
   const total = sources.reduce((n, s) => n + s.channelCount, 0)
+  const onlineSources = sources.filter((s) => !isLocalLiveSource(s))
+  const localSources = sources.filter((s) => isLocalLiveSource(s))
+  const groups = [
+    {
+      key: 'online',
+      label: '在线订阅',
+      items: onlineSources,
+      empty: '暂无在线直播源',
+    },
+    {
+      key: 'local',
+      label: '本地导入',
+      items: localSources,
+      empty: '暂无本地导入的直播源文件',
+    },
+  ]
+
+  const renderSource = (s: LiveSource) => {
+    const busy = busyId === s.id
+    return (
+      <div
+        key={s.id}
+        className={['lsd__item', s.enabled ? '' : 'lsd__item--off']
+          .filter(Boolean)
+          .join(' ')}
+      >
+        <div className="lsd__row">
+          <button
+            type="button"
+            className={['lsd__dot', s.enabled ? 'lsd__dot--on' : 'lsd__dot--off'].join(
+              ' ',
+            )}
+            onClick={() => onToggle(s)}
+            title={s.enabled ? '点击停用' : '点击启用'}
+            aria-label={s.enabled ? '停用' : '启用'}
+          />
+          <span className="lsd__name u-ellipsis" title={s.name || s.spec}>
+            {sourceLabel(s)}
+          </span>
+          <span className="lsd__count u-dim">{s.channelCount} 台</span>
+        </div>
+
+        <div className="lsd__spec u-dim u-ellipsis" title={s.spec}>
+          {s.spec}
+        </div>
+
+        {s.lastError ? (
+          <div className="lsd__err" title={s.lastError}>
+            <IconAlert size={13} />
+            <span className="u-ellipsis">{s.lastError}</span>
+          </div>
+        ) : null}
+
+        <div className="lsd__actions">
+          <Focusable
+            id={`lsd-refresh-${s.id}`}
+            group="live-source-dlg"
+            className="lsd__act"
+            disabled={busy}
+            onActivate={() => onRefresh(s.id)}
+            ariaLabel="刷新"
+          >
+            {busy ? <IconPulse size={15} /> : <IconRefresh size={15} />}
+            {busy ? '刷新中…' : '刷新'}
+          </Focusable>
+          <Focusable
+            id={`lsd-rename-${s.id}`}
+            group="live-source-dlg"
+            className="lsd__act"
+            onActivate={() => onRename(s)}
+            ariaLabel="重命名"
+          >
+            重命名
+          </Focusable>
+          <Focusable
+            id={`lsd-remove-${s.id}`}
+            group="live-source-dlg"
+            className="lsd__act lsd__act--danger"
+            onActivate={() => onRemove(s)}
+            ariaLabel="删除"
+          >
+            <IconTrash size={15} />
+            删除
+          </Focusable>
+          <span className="lsd__spacer" />
+          <span className="lsd__ago u-dim">
+            {s.fetchedAtMs > 0 ? fmtAgo(s.fetchedAtMs) : '未拉取'}
+          </span>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <Modal
@@ -83,82 +176,26 @@ export function LiveSourceDialog({
           </ul>
         </div>
       ) : (
-        <div className="lsd__list">
-          {sources.map((s) => {
-            const busy = busyId === s.id
-            return (
-              <div
-                key={s.id}
-                className={['lsd__item', s.enabled ? '' : 'lsd__item--off']
-                  .filter(Boolean)
-                  .join(' ')}
-              >
-                <div className="lsd__row">
-                  <button
-                    type="button"
-                    className={['lsd__dot', s.enabled ? 'lsd__dot--on' : 'lsd__dot--off'].join(
-                      ' ',
-                    )}
-                    onClick={() => onToggle(s)}
-                    title={s.enabled ? '点击停用' : '点击启用'}
-                    aria-label={s.enabled ? '停用' : '启用'}
-                  />
-                  <span className="lsd__name u-ellipsis" title={s.name || s.spec}>
-                    {sourceLabel(s)}
-                  </span>
-                  <span className="lsd__count u-dim">{s.channelCount} 台</span>
-                </div>
-
-                <div className="lsd__spec u-dim u-ellipsis" title={s.spec}>
-                  {s.spec}
-                </div>
-
-                {s.lastError ? (
-                  <div className="lsd__err" title={s.lastError}>
-                    <IconAlert size={13} />
-                    <span className="u-ellipsis">{s.lastError}</span>
-                  </div>
-                ) : null}
-
-                <div className="lsd__actions">
-                  <Focusable
-                    id={`lsd-refresh-${s.id}`}
-                    group="live-source-dlg"
-                    className="lsd__act"
-                    disabled={busy}
-                    onActivate={() => onRefresh(s.id)}
-                    ariaLabel="刷新"
-                  >
-                    {busy ? <IconPulse size={15} /> : <IconRefresh size={15} />}
-                    {busy ? '刷新中…' : '刷新'}
-                  </Focusable>
-                  <Focusable
-                    id={`lsd-rename-${s.id}`}
-                    group="live-source-dlg"
-                    className="lsd__act"
-                    onActivate={() => onRename(s)}
-                    ariaLabel="重命名"
-                  >
-                    重命名
-                  </Focusable>
-                  <Focusable
-                    id={`lsd-remove-${s.id}`}
-                    group="live-source-dlg"
-                    className="lsd__act lsd__act--danger"
-                    onActivate={() => onRemove(s)}
-                    ariaLabel="删除"
-                  >
-                    <IconTrash size={15} />
-                    删除
-                  </Focusable>
-                  <span className="lsd__spacer" />
-                  <span className="lsd__ago u-dim">
-                    {s.fetchedAtMs > 0 ? fmtAgo(s.fetchedAtMs) : '未拉取'}
-                  </span>
-                </div>
+        <div className="lsd__groups">
+          {groups.map((g) => (
+            <section
+              key={g.key}
+              className={`lsd__group lsd__group--${g.key}`}
+              aria-label={g.label}
+            >
+              <div className="lsd__group-head">
+                <span className="lsd__group-title">{g.label}</span>
+                <span className="lsd__group-count u-dim">
+                  {g.items.length} 个源
+                </span>
               </div>
-            )
-          })}
+              {g.items.length === 0 ? (
+                <div className="lsd__group-empty u-dim">{g.empty}</div>
+              ) : (
+                <div className="lsd__list">{g.items.map(renderSource)}</div>
+              )}
+            </section>
+          ))}
         </div>
       )}
     </Modal>

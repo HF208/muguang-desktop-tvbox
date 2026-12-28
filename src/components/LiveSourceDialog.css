@@ -10,6 +10,58 @@
   gap: var(--sp-2);
 }
 
+/* ── 来源分组：在线订阅 / 本地导入 ── */
+.lsd__groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.lsd__group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.1rem 0.15rem 0.35rem;
+  margin-bottom: 0.35rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.lsd__group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+}
+
+.lsd__group-title::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.lsd__group--local .lsd__group-title::before {
+  background: var(--ok);
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.14);
+}
+
+.lsd__group-count {
+  flex: none;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.lsd__group-empty {
+  padding: 0.35rem 0.2rem 0.45rem;
+  font-size: 0.85rem;
+}
+
 .lsd__item {
   border-radius: 10px;
   border: 1px solid var(--line-soft);

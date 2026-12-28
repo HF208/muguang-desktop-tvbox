@@ -1,0 +1,64 @@
+/* HScroll.css — 单行横向滚动条：左右箭头 + 可滚动轨道 */
+.hscroll {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hscroll__track {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  touch-action: pan-x pan-y;
+}
+
+.hscroll__track::-webkit-scrollbar {
+  display: none;
+}
+
+.hscroll__track.is-dragging,
+.hscroll__track.is-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.hscroll__nav {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background var(--dur, 0.15s) ease,
+    border-color var(--dur, 0.15s) ease,
+    color var(--dur, 0.15s) ease,
+    opacity var(--dur, 0.15s) ease;
+}
+
+.hscroll__nav--left svg {
+  transform: rotate(180deg);
+}
+
+.hscroll__nav:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.hscroll__nav:disabled {
+  opacity: 0.3;
+  cursor: default;
+}

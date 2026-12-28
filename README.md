@@ -29,12 +29,12 @@
 
 <div align="center">
 
-[![下载 v0.2.6](https://img.shields.io/badge/⬇_下载_v0.2.6-muguang--v0.2.6.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.6/muguang-v0.2.6.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
+[![下载 v0.2.7](https://img.shields.io/badge/⬇_下载_v0.2.7-muguang--v0.2.7.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.7/muguang-v0.2.7.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
 
 <br />
 
-**最新版本 v0.2.6** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
-MD5 校验：`937040F7144B5F3D7939A221669EB6D9`
+**最新版本 v0.2.7** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
+MD5 校验：`73EC6BF64F7130E3615E75409E544920`
 
 </div>
 
@@ -47,7 +47,7 @@ MD5 校验：`937040F7144B5F3D7939A221669EB6D9`
 > Windows，需先安装 [7-Zip](https://www.7-zip.org/)。
 
 ```diff
-+ 1. 下载 muguang-v0.2.6.7z
++ 1. 下载 muguang-v0.2.7.7z
 + 2. 右键 → 7-Zip → 解压到任意目录
 + 3. 双击 暮光.exe 即可运行（便携版，无需安装）
 ```
@@ -70,7 +70,8 @@ MD5 校验：`937040F7144B5F3D7939A221669EB6D9`
 
 | 版本 | 安装包 | 体积 | MD5 |
 |:---:|:---|:---:|:---:|
-| **v0.2.6（最新）** | [muguang-v0.2.6.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.6/muguang-v0.2.6.7z) | 207.6 MB | `937040F7144B5F3D7939A221669EB6D9` |
+| **v0.2.7（最新）** | [muguang-v0.2.7.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.7/muguang-v0.2.7.7z) | 207.6 MB | `73EC6BF64F7130E3615E75409E544920` |
+| v0.2.6 | [muguang-v0.2.6.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.6/muguang-v0.2.6.7z) | 207.6 MB | `937040F7144B5F3D7939A221669EB6D9` |
 | v0.2.5 | [muguang-v0.2.5.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.5/muguang-v0.2.5.7z) | 207.6 MB | `226F45E67521D21608F1E94E50A78E46` |
 | v0.2.4 | [muguang-v0.2.4.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.4/muguang-v0.2.4.7z) | 207.6 MB | `F662EADA2173672F0DE5B83EA5CB66FE` |
 | v0.2.3 | [muguang-v0.2.3.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.3/muguang-v0.2.3.7z) | 207.6 MB | `CEE664EB25FDC8ED3DDDCC6C60D1C456` |
@@ -176,7 +177,33 @@ MD5 校验：`937040F7144B5F3D7939A221669EB6D9`
 ## 🆕 更新日志
 
 <details open>
-<summary><b>v0.2.6</b> · 2026/12/28 · 最新发布 · 1 项修复与调整</summary>
+<summary><b>v0.2.7</b> · 2026/12/28 · 最新发布 · 3 项新增与改进</summary>
+
+<br />
+
+**1. 点播「切换站点」区分在线订阅与本地导入，本地脚本右侧显示真实分类**
+
+- **左侧来源分组**：面板左栏分为「在线订阅」与「本地导入」两组；在线订阅列表独立滚动，「本地导入」固定在左栏底部始终可见，并实时显示已导入的脚本数量。
+- **面板内添加本地导入**：在「添加本地导入」可直接选择本机 `.py` / `.js` 文件（支持多选；旁边的「文件夹」按钮可导入整个目录中的脚本），导入后立即刷新并定位到新脚本，无需退出点播页。
+- **左侧逐个列出脚本**：本地导入分组按脚本逐行显示 `.js` / `.py` 类型标和真实文件名，不再把本地脚本混在每个在线订阅的站点列表后面。
+- **右侧显示真实分类**：点选左侧某个脚本后，右侧读取该脚本 `homeContent` 返回的真实分类并逐一列出；点击分类会直接加载该脚本并切到对应栏目，读取失败可重试。
+- **切换不丢订阅**：选择本地脚本或进入它真实的分类时保留当前在线订阅不变；当前正在用本地脚本时，重新打开面板会自动定位到「本地导入」并选中该脚本。
+
+**2. 站点真实分类支持左右滑动**
+
+- **单行横向轨道**：一级分类与展开后的子分类都改为单行横向滚动；内容超出时显示左右箭头，到头自动置灰，内容不溢出时不显示箭头。
+- **鼠标也能横滑**：鼠标滚轮 / 触控板在分类栏上直接转为横向滑动，到头后恢复页面纵向滚动；支持按住鼠标拖动分类栏，触摸屏可原生左右滑动。
+- **键盘 / 遥控器兼容**：方向键移动焦点时仍会自动把当前分类滚到可见位置；分类分组规则、点击切换、父子分类展开 / 收起逻辑保持不变。
+
+**3. 直播来源区分在线订阅与本地导入**
+
+- **直播页左栏分区**：直播源列表按「在线订阅」和「本地导入」两组展示，并标出各分组源数量与空态；订阅自带直播源和在线直播源在「在线订阅」，本地导入的 m3u / txt 文件在「本地导入」。
+- **直播源管理弹窗同步分组**：顶部「直播源」弹窗同样按两组列出，http(s) 等在线地址与本地路径 / `file://` 文件分开显示，管理操作、过滤、展开折叠与播放流程不变。
+
+</details>
+
+<details>
+<summary><b>v0.2.6</b> · 2026/12/28 · 1 项修复与调整</summary>
 
 <br />
 
@@ -392,7 +419,7 @@ flowchart LR
 ## 📋 能力矩阵
 
 <details open>
-<summary><b>已实现能力 · 22 项</b></summary>
+<summary><b>已实现能力 · 23 项</b></summary>
 
 <br />
 
@@ -416,6 +443,7 @@ flowchart LR
 | **弹幕**：内置内核弹幕层 + mpv 整集 ASS 字幕轨 | ✅ | `src-tauri/src/danmaku.rs`、`src/lib/danmakuAss.ts` |
 | **本地视频**：中文路径、文件夹连播、双内核切换 | ✅ | `src-tauri/src/localmedia.rs`、`src/pages/Player.tsx` |
 | **直播播放页换台面板**（上一台/下一台、分组筛选、频道搜索、换台记忆） | ✅ | `src/components/LiveChannelPanel.tsx`、`src/pages/Player.tsx` |
+| **来源分组与分类横滑**（点播/直播区分在线订阅与本地导入；点播面板添加本地脚本并读取真实分类；分类与子分类箭头、滚轮、拖动横向滑动） | ✅ | `src/components/SourcePicker.tsx`、`src/components/HScroll.tsx`、`src/pages/Live.tsx`、`src/lib/liveSourceKind.ts` |
 | **本地 py / js 脚本源**（导入文件/文件夹、变成独立站点、切换订阅保留） | ✅ | `src-tauri/src/config/store.rs`、`sidecars/python-host/`、`sidecars/drpy-host/` |
 | **猫爪 Catpaw JS 插件源**（`.js.md5` → 共享 Node 服务 → `/config` + `/spider/...`） | ✅ | `src-tauri/src/runtime/catpaw.rs`、`catpaw_runner.cjs` |
 | Win10 LTSC / 1909 兼容（WebView2 检测 + 安装 + 原生提示） | ✅ | `src-tauri/src/winsupport.rs` |
@@ -424,13 +452,16 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>✅ 验证状态（v0.2.6）</b></summary>
+<summary><b>✅ 验证状态（v0.2.7）</b></summary>
 
 <br />
 
 | 验证项 | 结果 |
 |:---|:---|
 | Rust release 构建 / TypeScript 严格模式 / Vite 生产构建 | ✅ 全部通过 |
+| 点播「切换站点」来源分组与本地脚本真实分类 | ✅ 实机：左侧逐行显示 .js / .py 文件名与类型标；点击「添加本地导入」选择真实 .py 脚本后立即列出并读取真实分类；右侧点击分类直接进入对应栏目，在线订阅保持不变 |
+| 点播真实分类横向滑动 | ✅ 实机：一级分类 / 子分类箭头点击、滚轮转换与按住拖动均生效，内容不溢出时隐藏箭头 |
+| 直播左栏与直播源管理弹窗分组 | ✅ 实机：在线 / 本地源各归其组，数量与空态正确，展开 / 折叠与管理弹窗列表均正常 |
 | 聚合搜索排除豆瓣 / 片单站点（当前订阅 / 指定订阅 / 全部订阅） | ✅ 目标过滤单元测试通过；实机搜索的目标数、结果与失败列表均无豆瓣站 |
 | 直播播放页换台面板（上一台/下一台/分组/搜索/换台） | ✅ 实测通过，换台复用当前内核并记住频道 |
 | 点播页面隔离 | ✅ 点播控制条无换台入口，换台面板不挂载、点播流程无改动 |

@@ -29,6 +29,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Card } from '../components/Card'
 import { Focusable } from '../components/Focusable'
+import { HScroll } from '../components/HScroll'
 import { SourcePicker } from '../components/SourcePicker'
 import { TopBar } from '../components/TopBar'
 import type { PushToast } from '../components/Toast'
@@ -42,7 +43,7 @@ import {
 } from '../lib/ipc'
 import type { SiteCategory } from '../lib/ipc'
 import type { Item, Site, Subscription } from '../lib/types'
-import { errText } from '../lib/types'
+import { LOCAL_SOURCE_ORIGIN, errText } from '../lib/types'
 import { emitApp } from '../lib/appEvents'
 import {
   groupCategories,
@@ -339,9 +340,9 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
   const subSiteKeys = useMemo(() => {
     if (!activeId) return []
     return sites
-      // 本地导入的 py/js 脚本源（origin = '__local__'）不属于任何订阅，
+      // 本地导入的 py/js 脚本源（LOCAL_SOURCE_ORIGIN）不属于任何订阅，
       // 但始终出现在当前订阅的站点列表里（排在后面），切换订阅也能继续用。
-      .filter((s) => s.origin === activeId || s.origin === '__local__')
+      .filter((s) => s.origin === activeId || s.origin === LOCAL_SOURCE_ORIGIN)
       .slice()
       .sort((a, b) => a.order - b.order)
       .map((s) => s.key)
@@ -680,7 +681,7 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
 
   /** 选择器选中某个订阅的某个站点：切换并重新加载 */
   const pickSource = useCallback(
-    async (subId: string, sk: string) => {
+    async (subId: string, sk: string, categoryId?: string) => {
       setPickerOpen(false)
       // 切换订阅要落盘，否则下次启动会回到旧订阅
       if (subId !== activeId) {
@@ -694,12 +695,18 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
           return
         }
       }
-      void loadSite(sk)
+      const ok = await loadSite(sk)
       // 用户手选的站点要记住：回到同一订阅时优先用它，
       // 而不是从订阅第一个（很可能是失效的 py 源）重新试。
       rememberSite(subId, sk)
+      // 从本地脚本的「真实分类」点进来：站点首页就绪后直接切到那个分类。
+      if (ok && categoryId) {
+        setOpenGroup('')
+        setDirStack([])
+        void switchCatFor(sk, categoryId, 1)
+      }
     },
-    [activeId, loadSite, toast],
+    [activeId, loadSite, switchCatFor, toast],
   )
 
   /**
@@ -877,7 +884,7 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
           <div className="vod__cats-wrap">
             {/* 第一行：推荐 + 站点分类（有真实父分类的站点显示父分类，子分类收在第二行；
                 只有子分类的站点则把站点返回的分类原样平铺，不强制造父分类） */}
-            <div className="vod__cats">
+            <HScroll trackClassName="vod__cats" ariaLabel="站点分类">
               {hasHome ? (
                 <Focusable
                   id="vod-cat-home"
@@ -941,11 +948,16 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
                   </Focusable>
                 )
               })}
-            </div>
+            </HScroll>
             {/* 第二行：当前父分类的子分类（默认隐藏，点父分类才出现）。
                 只有真实父分类才可能有子分类；平铺的站点不会渲染这一行。 */}
             {openGroupObj && hasChildCategories(openGroupObj) ? (
-              <div className="vod__subcats" role="group" aria-label={`${openGroupObj.label} 的子分类`}>
+              <HScroll
+                className="vod__subcats-scroll"
+                trackClassName="vod__subcats"
+                trackRole="group"
+                ariaLabel={`${openGroupObj.label} 的子分类`}
+              >
                 {openGroupObj.children.map((c, idx) => {
                   // id 为空的分类点不动（源配置问题），置灰给出提示而不是静默无效
                   const noId = c.id.trim() === ''
@@ -970,7 +982,7 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
                     </Focusable>
                   )
                 })}
-              </div>
+              </HScroll>
             ) : null}
           </div>
         ) : null}
@@ -1180,7 +1192,13 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
         sites={sites}
         activeSubId={activeId}
         activeSiteKey={siteKey}
-        onPick={(subId, sk) => void pickSource(subId, sk)}
+        toast={toast}
+        onRefreshSites={async () => {
+          const s = await snapshot()
+          setSites(s.sites)
+          return s.sites
+        }}
+        onPick={(subId, sk, categoryId) => void pickSource(subId, sk, categoryId)}
         onClose={() => setPickerOpen(false)}
       />
     </div>

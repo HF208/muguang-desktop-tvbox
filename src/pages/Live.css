@@ -94,6 +94,64 @@
   background: var(--line);
 }
 
+/* ---------- 一级来源分组：在线订阅 / 本地导入 ---------- */
+.live__source-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 0.45rem;
+}
+
+.live__source-section:first-of-type {
+  margin-top: 0.3rem;
+}
+
+.live__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.34rem 0.55rem 0.26rem;
+  border-bottom: 1px solid var(--line-soft);
+  margin-bottom: 0.18rem;
+}
+
+.live__section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-2);
+}
+
+.live__section-title::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.live__source-section--local .live__section-title::before {
+  background: var(--ok);
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.14);
+}
+
+.live__section-count {
+  flex: none;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.live__section-empty {
+  padding: 0.3rem 0.55rem 0.45rem;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
 /* ---------- 直播源（一级，可折叠） ---------- */
 .live__bucket {
   display: flex;

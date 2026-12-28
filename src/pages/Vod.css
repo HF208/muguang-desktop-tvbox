@@ -651,6 +651,11 @@
 .vod__cats-wrap .vod__cats {
   margin-bottom: 0;
 }
+/* 分类栏支持横向滚动：鼠标按住可拖动，配合 HScroll 的箭头与滚轮转换 */
+.vod__cats,
+.vod__subcats {
+  cursor: grab;
+}
 .vod__cat--parent {
   gap: 0.3rem;
 }
@@ -669,16 +674,20 @@
 .vod__cat--active .vod__cat-caret {
   opacity: 0.9;
 }
-/* 子分类行：比父分类更小的胶囊，略缩进，仅展开时出现 */
-.vod__subcats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  padding: 0.6rem 0.75rem;
+/* 子分类行：比父分类更小的胶囊，略缩进，仅展开时出现。
+   外壳负责卡片底色/描边，里面的轨道保持单行横向滚动，不再折成多行。 */
+.vod__subcats-scroll {
   margin-left: 0.25rem;
+  padding: 0.35rem 0.4rem;
   border-radius: 0.75rem;
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid var(--line-soft);
+}
+.vod__subcats {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+  padding: 0.25rem 0.35rem;
 }
 .vod__subcat {
   flex: none;

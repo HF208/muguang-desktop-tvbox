@@ -7,6 +7,9 @@ export type RuntimeKind = 'js' | 'py' | 'drpy' | 'jar' | 'builtin' | 'cms' | 'ca
 export type Health = 'unknown' | 'ok' | 'slow' | 'dead'
 export type SubFormat = 'json' | 'md5' | 'html' | 'txt' | 'encrypted' | 'unknown'
 
+/** 本地导入的 py / js 脚本源所属的 origin（与后端 LOCAL_SOURCE_ORIGIN 一致）。 */
+export const LOCAL_SOURCE_ORIGIN = '__local__'
+
 export interface Item {
   id: string
   name: string
