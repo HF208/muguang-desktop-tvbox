@@ -912,15 +912,35 @@ impl ProcessRuntime {
         // 让用户第一次搜索/进源时不必再付类加载与 init 的代价。
         //
         // 其它运行时（py/js/drpy）仍走原来的 `__init`。
+        // Guard / Amns 壳判定必须在预热之前完成：预热与首次业务调用的预算都要按它放宽。
+        let has_guard_shell = spec.kind == crate::model::RuntimeKind::Jar
+            && crate::runtime::runner::jar_has_guard_class(std::path::Path::new(&spec.jar));
         let resp: Value = if spec.kind == crate::model::RuntimeKind::Jar {
             let req = json!({
                 "className": crate::runtime::runner::api_to_class(&spec.api),
                 "method": "__warm__",
                 "args": [spec.ext],
             });
-            let raw = sidecar
-                .call_flat("__warm__", req, INIT_TIMEOUT_MS)
-                .await?;
+            // Guard / Amns 壳一次预热实测 18~54 秒，固定 30 秒预算必然超时。
+            // 预算与 invoke 的 guard_mult（4 倍）对齐；并且预热超时/失败不能再
+            // `?` 掉整个 ProcessRuntime——注释本意是「预热失败继续启动，真正的
+            // 错误留给首次业务调用暴露」。以前这里用 `?`，预热一超时整个源就
+            // 启动失败并计入熔断，反复重试几十次，点播/搜索都被拖到几十秒。
+            let warm_timeout = if has_guard_shell {
+                INIT_TIMEOUT_MS.saturating_mul(4)
+            } else {
+                INIT_TIMEOUT_MS
+            };
+            let raw = match sidecar.call_flat("__warm__", req, warm_timeout).await {
+                Ok(raw) => raw,
+                Err(e) => {
+                    eprintln!(
+                        "[WARN] {} 预热未完成（继续启动，首次业务调用走冷启动预算）: {e}",
+                        spec.key
+                    );
+                    Value::Null
+                }
+            };
             // 预热失败不应让整个源起不来：很多源的 init 会报错但功能仍可用，
             // 真正的错误留给首次业务调用暴露。
             match crate::runtime::runner::unwrap_envelope(&raw) {
@@ -963,8 +983,6 @@ impl ProcessRuntime {
         // 必须在 `spec` 被 move 进结构体之前算好。
         // 判据与 runner 里「要不要挂 initorigin-shim」保持一致：
         // jar 内是否含 `com/github/catvod/spider/*Guard.class`。
-        let has_guard_shell = spec.kind == crate::model::RuntimeKind::Jar
-            && crate::runtime::runner::jar_has_guard_class(std::path::Path::new(&spec.jar));
         let jar_host_key = if spec.kind == crate::model::RuntimeKind::Jar && !spec.jar.is_empty() {
             Some(spec.jar.clone())
         } else {

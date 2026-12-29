@@ -29,13 +29,13 @@
 
 <div align="center">
 
-[![下载 v0.2.10](https://img.shields.io/badge/⬇_下载_v0.2.10-muguang--v0.2.10.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.10/muguang-v0.2.10.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
+[![下载 v0.2.11](https://img.shields.io/badge/⬇_下载_v0.2.11-muguang--v0.2.11.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.11/muguang-v0.2.11.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
 
 </div>
 
 | 📦 当前版本 | 🗜️ 安装包体积 | 🔐 MD5 校验 |
 |:---:|:---:|:---:|
-| **v0.2.10（最新）** | **207.6 MB** | `EF583A0F3C45E4DF803FC42D50FCEC0E` |
+| **v0.2.11（最新）** | **207.6 MB** | `A31C9D6984CFEF9007AE7ED35C1F5833` |
 
 > [!TIP]
 > **正式发布包是空壳离线版**：不含任何订阅、网盘账号、Cookie、观看历史、偏好设置、缓存或日志记录，首次启动会弹出免责声明；内置豆瓣源，零订阅也能看到首页推荐。
@@ -45,7 +45,7 @@
 
 | ① 下载 | ② 解压 | ③ 启动 |
 |:---:|:---:|:---:|
-| 下载 `muguang-v0.2.10.7z`<br /><sub>Windows 需先安装 [7-Zip](https://www.7-zip.org/)</sub> | 右键 → **7-Zip** → 解压到任意目录 | 双击 **暮光.exe** 即可运行<br /><sub>便携版，无需安装</sub> |
+| 下载 `muguang-v0.2.11.7z`<br /><sub>Windows 需先安装 [7-Zip](https://www.7-zip.org/)</sub> | 右键 → **7-Zip** → 解压到任意目录 | 双击 **暮光.exe** 即可运行<br /><sub>便携版，无需安装</sub> |
 
 > [!IMPORTANT]
 > **解压后请保持目录结构完整**：`runtime/`、`sidecars/`、`dist/` 必须与 `暮光.exe` 同级，否则 JAR / Python / JS 源将无法启动。
@@ -65,7 +65,8 @@
 
 | 版本 | 安装包 | 体积 | MD5 |
 |:---:|:---|:---:|:---:|
-| **v0.2.10（最新）** | [muguang-v0.2.10.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.10/muguang-v0.2.10.7z) | 207.6 MB | `EF583A0F3C45E4DF803FC42D50FCEC0E` |
+| **v0.2.11（最新）** | [muguang-v0.2.11.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.11/muguang-v0.2.11.7z) | 207.6 MB | `A31C9D6984CFEF9007AE7ED35C1F5833` |
+| v0.2.10 | [muguang-v0.2.10.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.10/muguang-v0.2.10.7z) | 207.6 MB | `EF583A0F3C45E4DF803FC42D50FCEC0E` |
 | v0.2.9 | [muguang-v0.2.9.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.9/muguang-v0.2.9.7z) | 207.6 MB | `A494937E32F01C5E4E014BE5DAEEF4E0` |
 | v0.2.8 | [muguang-v0.2.8.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.8/muguang-v0.2.8.7z) | 207.6 MB | `54123802F3CA340E90BE89CFC0B3C7B3` |
 | v0.2.7 | [muguang-v0.2.7.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.7/muguang-v0.2.7.7z) | 207.6 MB | `73EC6BF64F7130E3615E75409E544920` |
@@ -206,7 +207,24 @@
 <p align="center"><sub>加粗小标题是这一版最值得关注的改动，下方明细是具体修复与体验变化。</sub></p>
 
 <details open>
-<summary><b>v0.2.10</b> · 2026/12/29 · 最新发布 · 3 项修复与改进</summary>
+<summary><b>v0.2.11</b> · 2026/12/29 · 最新发布 · 2 项修复与改进</summary>
+
+<br />
+
+### 1. 修复切换订阅后搜索不出结果 / 无法搜索
+
+- 搜索页在搜索开始前记录当前订阅并写入结果缓存：搜索期间切换了当前订阅时，旧订阅的结果不再被错标成新订阅而一直命中旧缓存；旧作用域结果会被丢弃并按新订阅重新搜索。
+- 聚合搜索会按本次作用域把源重新登记进运行池：搜索页选择非当前订阅或「全部订阅」时，不再全部返回「未知源」并在 1~3ms 内给出 0 条结果。
+
+### 2. 修复切换订阅加载慢与 JAR 预热超时
+
+- 切换订阅清理旧运行时改为非阻塞：不再等待正在预热（可长达 30 秒以上）的旧源释放锁，也不会逐个旧源等待 1.5 秒，切换订阅可立即完成并加载新订阅站点。
+- JAR 源预热超时/失败不再导致整个源启动失败（原先把预热超时当成启动错误并计入熔断）；Guard / Amns 加密壳的预热预算由 30 秒放宽到 120 秒，与业务调用的 4 倍冷启动预算一致，减少反复超时重试。
+
+</details>
+
+<details>
+<summary><b>v0.2.10</b> · 2026/12/29 · 3 项修复与改进</summary>
 
 <br />
 
@@ -530,7 +548,7 @@ flowchart LR
 
 ## 📋 能力矩阵
 
-<p align="center"><sub>按层拆分的已实现能力与 v0.2.10 实机验证记录。</sub></p>
+<p align="center"><sub>按层拆分的已实现能力与 v0.2.11 实机验证记录。</sub></p>
 
 <details open>
 <summary><b>已实现能力 · 23 项</b></summary>
@@ -566,7 +584,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>✅ 验证状态（v0.2.10）</b></summary>
+<summary><b>✅ 验证状态（v0.2.11）</b></summary>
 
 <br />
 
@@ -601,6 +619,8 @@ flowchart LR
 | 内置内核本地连播（3 个视频，2 次自动跳集） | ✅ 自动跳转至末集并在片尾正常停止 |
 | mpv 内核本地连播（3 个视频，2 次自动跳集） | ✅ 自动跳转至末集并在片尾正常停止 |
 | Python / Node / Java 源宿主全链路 | ✅ 实测通过 |
+| 搜索作用域跟随当前订阅 | ✅ 实机：切换当前订阅后搜索不再沿用旧订阅作用域；搜索期间切换当前订阅会丢弃旧结果并按新订阅重搜；选择非当前订阅 / 全部订阅可正常返回结果 |
+| 切换订阅清理与 JAR 预热 | ✅ 实机：存在在途预热时切换订阅立即完成并加载新订阅；JAR 预热超时不再导致整源启动失败 |
 | 空壳发布包 | ✅ 无订阅、Cookie、历史、偏好、缓存与日志 |
 
 </details>

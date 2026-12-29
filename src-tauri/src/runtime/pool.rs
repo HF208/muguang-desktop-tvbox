@@ -78,6 +78,12 @@ struct Entry {
 
 pub struct RuntimePool {
     entries: RwLock<HashMap<String, Arc<Mutex<Entry>>>>,
+    /// 每个源最近一次注册的 spec 副本（无锁读取）。
+    ///
+    /// 切换订阅清理时不能在 Entry 互斥锁上等待：旧订阅的源可能正卡在 JVM 预热里
+    /// 几十秒，阻塞清理会让点播页切换订阅一直转圈。spec 副本只用于读取站点类型
+    /// 与 jar 路径（判断哪些共享 JVM 要保留），所以独立存一份，清理时不必碰 Entry 锁。
+    specs: RwLock<HashMap<String, SourceSpec>>,
     paths: SidecarPaths,
     proxy: String,
     default_timeout_ms: u64,
@@ -105,6 +111,7 @@ impl RuntimePool {
     pub fn new(paths: SidecarPaths, proxy: String) -> Arc<Self> {
         Arc::new(RuntimePool {
             entries: RwLock::new(HashMap::new()),
+            specs: RwLock::new(HashMap::new()),
             paths,
             proxy,
             default_timeout_ms: crate::runtime::sidecar::DEFAULT_TIMEOUT_MS,
@@ -117,6 +124,10 @@ impl RuntimePool {
 
     /// 注册源描述（来自配置解析）。已存在的源会被替换，实例被回收。
     pub async fn register(&self, spec: SourceSpec) {
+        {
+            let mut specs = self.specs.write().await;
+            specs.insert(spec.key.clone(), spec.clone());
+        }
         let mut map = self.entries.write().await;
         if let Some(e) = map.get(&spec.key) {
             let mut e = e.lock().await;
@@ -240,34 +251,66 @@ impl RuntimePool {
     ///
     /// 返回 (被关闭的独占进程数, 被移除的旧站点条目数)。
     pub async fn kill_runtimes_except(&self, keep_keys: &[String]) -> (usize, usize) {
-        // 先收集：要保留的 JAR 文件集合 + 要清理的条目
+        // 先收集：条目列表 + spec 副本（都不触碰 Entry 互斥锁，避免被正在预热的旧源阻塞）
         let entries_snapshot: Vec<(String, Arc<Mutex<Entry>>)> = {
             let map = self.entries.read().await;
             map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
         };
+        let specs_snapshot: HashMap<String, SourceSpec> = self.specs.read().await.clone();
         let is_keep = |key: &str| -> bool {
             key.starts_with("__builtin_") || keep_keys.iter().any(|k| k == key)
         };
 
         // 1) 要保留的 JAR 宿主 key：keep 里 JAR 源用到的 jar 路径。
-        //    注意必须同时看「池里条目 spec.jar」与「文件系统推导的 jar」，
-        //    因为 register 时 spec.jar 可能是 URL，而宿主 key 是本地 jar 路径。
+        //    注意必须同时覆盖「原始 URL / 原始缓存 jar / DEX 转换后的 <stem>-<size>_<ts>.jar」，
+        //    因为共享 JVM 宿主表用转换后的本地路径作 key。全部从无锁的 spec 副本与目录名
+        //    推导 —— 绝不能再 lock().await 旧条目：它们可能正在跑 30 秒以上的 JVM 预热，
+        //    以前就是这里把切换订阅卡了 40 多秒（点播页感觉「订阅加载很慢」）。
         let mut keep_jars: Vec<String> = Vec::new();
         let mut removable: Vec<String> = Vec::new();
+        let mut push_keep_jar = |v: String| {
+            if !v.is_empty() && !keep_jars.iter().any(|x| x == &v) {
+                keep_jars.push(v);
+            }
+        };
         for (key, entry) in &entries_snapshot {
-            let guard = entry.lock().await;
             if is_keep(key) {
-                if guard.spec.kind == crate::model::RuntimeKind::Jar && !guard.spec.jar.is_empty() {
-                    // spec.jar 可能是 URL 或本地路径：宿主 key 是本地路径。
-                    // 原样加入；另外下载后的本地路径也由 ProcessRuntime 里记录的 jar_host_key 兜底覆盖（见下）。
-                    keep_jars.push(guard.spec.jar.clone());
-                    // 若 spec.jar 是 URL，宿主实际 key 是本地缓存路径：
-                    // 用与 ProcessRuntime::start 相同的映射算一份加入。
-                    if guard.spec.jar.starts_with("http://") || guard.spec.jar.starts_with("https://") {
-                        if let Some(local) =
-                            crate::runtime::process::local_jar_path(&guard.spec.jar, self.paths())
-                        {
-                            keep_jars.push(local.to_string_lossy().to_string());
+                if let Some(spec) = specs_snapshot.get(key) {
+                    if spec.kind == crate::model::RuntimeKind::Jar && !spec.jar.is_empty() {
+                        push_keep_jar(spec.jar.clone());
+                        let clean = spec.jar_url();
+                        if clean.starts_with("http://") || clean.starts_with("https://") {
+                            if let Some(local) =
+                                crate::runtime::process::local_jar_path(clean, self.paths())
+                            {
+                                let local_str = local.to_string_lossy().to_string();
+                                push_keep_jar(local_str);
+                                // 同目录下该缓存 jar 的 DEX→JAR 转换产物 <stem>-<size>_<ts>.jar
+                                if let (Some(dir), Some(stem)) = (
+                                    local.parent(),
+                                    local.file_stem().and_then(|s| s.to_str()),
+                                ) {
+                                    let prefix = format!("{stem}-");
+                                    if let Ok(rd) = std::fs::read_dir(dir) {
+                                        for ent in rd.flatten() {
+                                            let name = ent.file_name().to_string_lossy().to_string();
+                                            if name.starts_with(&prefix) && name.ends_with(".jar") {
+                                                push_keep_jar(
+                                                    ent.path().to_string_lossy().to_string(),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // 已在运行的实例记录的宿主 key 最准确；只 try_lock，绝不等待。
+                if let Ok(guard) = entry.try_lock() {
+                    if let Some(rt) = guard.runtime.as_ref() {
+                        if let Some(jk) = rt.jar_host_key() {
+                            push_keep_jar(jk.to_string());
                         }
                     }
                 }
@@ -275,40 +318,17 @@ impl RuntimePool {
                 removable.push(key.clone());
             }
         }
-        // 2) 还要把 keep 站点已经在池里的运行实例记录的实际宿主 key 加进来
-        //    （对 JAR 源，spec.jar 在 start() 里被替换成转换后的本地路径，
-        //     但池里条目的 spec 仍是注册时的原始值）。
-        for (key, entry) in &entries_snapshot {
-            if !is_keep(key) { continue; }
-            let guard = entry.lock().await;
-            if let Some(rt) = guard.runtime.as_ref() {
-                if let Some(jk) = rt.jar_host_key() {
-                    keep_jars.push(jk.to_string());
-                }
-            }
-        }
-        // 3) 清理旧条目：摘掉运行实例（独占进程直接杀），归还槽位，并从池中移除
+        // 2) 清理旧条目：摘掉运行实例（独占进程直接杀），归还槽位，并从池中移除。
+        //    只用 try_lock：正在启动/使用中的旧条目不再等待（最多等过 1.5s×N 个），
+        //    直接从 entries 移除即可；独占进程随请求结束/Arc 释放由 kill_on_drop 回收，
+        //    共享 JVM 由下面的 kill_jar_hosts_except 整只结束。
         let mut killed_procs = 0usize;
         let mut removed_sites = 0usize;
         for key in &removable {
             let entry = entries_snapshot.iter().find(|(k, _)| k == key).map(|(_, e)| e.clone());
             let Some(entry) = entry else { continue };
-            // 不用 try_lock：切订阅路径上可以等正在启动的旧条目释放；
-            // 但用超时避免被某个卡死的启动拖住整个切换。
-            let guard = match tokio::time::timeout(
-                std::time::Duration::from_millis(1500),
-                entry.lock(),
-            )
-            .await
-            {
-                Ok(g) => g,
-                Err(_) => {
-                    // 旧条目正在启动中（持锁）；从池中移除它也算「断了它的根」，
-                    // 它启动完成后若还想挂回条目也已经被池移除（Arc 仍被本地持有着，
-                    // 其独占进程会在请求超时/结束时由 kill_on_drop 回收；共享 JAR 则
-                    // 在下面整只宿主被杀时一起结束）。
-                    continue;
-                }
+            let Ok(guard) = entry.try_lock() else {
+                continue;
             };
             let jar_key = guard.runtime.as_ref().and_then(|r| r.jar_host_key().map(str::to_string));
             let is_jar_runtime = jar_key.is_some();

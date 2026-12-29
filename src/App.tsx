@@ -168,7 +168,7 @@ export default function App() {
    * 避免「先闪一下首页、再被弹窗盖住」的观感。
    */
   const [termsOk, setTermsOk] = useState<boolean | null>(null)
-  const [ver, setVer] = useState('0.2.10')
+  const [ver, setVer] = useState('0.2.11')
 
   useEffect(() => {
     setTermsOk(hasAcceptedTerms())

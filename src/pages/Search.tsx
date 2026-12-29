@@ -79,6 +79,15 @@ interface SearchCache {
 let CACHE: SearchCache | null = null
 
 /**
+ * 全局搜索代次：每次 run() 自增。
+ *
+ * 组件卸载后旧的进行中搜索不会立刻停止；如果期间用户切了订阅再回到搜索页，
+ * 旧搜索完成时不能把它的结果写回 CACHE（会把新订阅刚搜到的缓存覆盖掉），
+ * 也不能把新搜索已经写入的 CACHE 清成 null。只有代次仍然最新的搜索才允许写缓存。
+ */
+let RUN_EPOCH = 0
+
+/**
  * 用户最近一次**手动**选择的搜索作用域（订阅 id；'' = 全部订阅）。
  *
  * ## 为什么需要它
@@ -133,9 +142,18 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
    */
   const runSeqRef = useRef(0)
   const activeQueryIdRef = useRef('')
+  /** 组件是否仍挂载：卸载后的旧搜索完成时只丢弃/清缓存，不再 setState 或自动重搜 */
+  const mountedRef = useRef(true)
 
   /** 本次搜索已收到的流式结果数（用于判断是否已有内容可显示） */
   const partialCount = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   // ## 流式订阅：边搜边显示
   //
@@ -197,6 +215,7 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
     // 否则从首页搜「武田」后在结果页改搜「武田怜香」时不会记录第二个词。
     pushSearchHistory(k)
     const seq = ++runSeqRef.current
+    const epoch = ++RUN_EPOCH
     const queryId = `q${seq}-${Date.now()}`
     activeQueryIdRef.current = queryId
     setLoading(true)
@@ -210,22 +229,49 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
     // 流式：每有一个源返回就并入列表，快源先显示
     partialCount.current = 0
     try {
+      // 在搜索开始「之前」记下当前订阅。不能在搜索返回后再取：搜索期间用户切了
+      // 订阅的话，返回时读到的是新订阅，会把旧订阅的结果缓存错标成新订阅的，
+      // 下次进搜索页命中缓存直接返回，一直用旧作用域搜已被清理的源（全部「未知源」）。
+      let activeAtStart = ''
+      try {
+        activeAtStart = await activeSubscription()
+      } catch {
+        /* 取不到不缓存 activeAtCache，下次进页面视为过期重搜 */
+      }
+      if (epoch !== RUN_EPOCH || seq !== runSeqRef.current) return
       // scope 非空 → 只搜该订阅；空 → 跨全部订阅；forceRefresh 绕过后端 TTL 缓存
       const r = await searchAggregate(k, false, !scope, scope || undefined, queryId, forceRefresh)
       // 这次搜索已经被更新的搜索取代（用户很快又点了别的订阅）→ 直接丢掉旧结果
-      if (seq !== runSeqRef.current) return
+      if (epoch !== RUN_EPOCH || seq !== runSeqRef.current) return
+      // 搜索期间当前订阅被切换：旧作用域的请求已经在清理中被杀/失效，结果不可信。
+      // 丢弃本次结果；页面还挂着（同一订阅未变）就按新订阅重新搜，否则留给下次挂载重新初始化。
+      let activeNow = activeAtStart
+      try {
+        activeNow = await activeSubscription()
+      } catch {
+        /* 取不到按未变化处理 */
+      }
+      if (epoch !== RUN_EPOCH || seq !== runSeqRef.current) return
+      if (activeNow && activeAtStart && activeNow !== activeAtStart && scope === activeAtStart) {
+        if (epoch === RUN_EPOCH && seq === runSeqRef.current) {
+          CACHE = null
+          setGroups([])
+          setFailed([])
+          setElapsed(0)
+          setPicked('all')
+          SAVED_SCOPE = null
+          if (mountedRef.current) {
+            setScopeSub(activeNow)
+            void run(k, activeNow, true)
+          }
+        }
+        return
+      }
       setGroups(r.groups)
       // 兼容旧版后端返回的 `merged`；新版聚合已不接入豆瓣站
       setFailed(r.failed.filter((f) => f.status !== 'merged'))
       setElapsed(r.elapsedMs)
-      // 记下「这份缓存属于哪个当前订阅」：之后切订阅再进来能据此发现缓存过期
-      let activeAtCache = ''
-      try {
-        activeAtCache = await activeSubscription()
-      } catch {
-        /* 取不到就不记，下次进来视为过期重新搜索 */
-      }
-      if (seq !== runSeqRef.current) return
+      if (epoch !== RUN_EPOCH || seq !== runSeqRef.current) return
       // 写回缓存：从详情页返回时原样恢复，不再重搜
       CACHE = {
         keyword: k,
@@ -236,15 +282,15 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
         picked: 'all',
         scopeSub: scope,
         subs: CACHE?.subs?.length ? CACHE.subs : subsRef.current,
-        activeAtCache,
+        activeAtCache: activeAtStart,
       }
     } catch (e) {
-      if (seq !== runSeqRef.current) return
+      if (epoch !== RUN_EPOCH || seq !== runSeqRef.current) return
       toast(errText(e), 'error')
       setGroups([])
       setFailed([])
     } finally {
-      if (seq === runSeqRef.current) setLoading(false)
+      if (epoch === RUN_EPOCH && seq === runSeqRef.current) setLoading(false)
     }
   }
 
