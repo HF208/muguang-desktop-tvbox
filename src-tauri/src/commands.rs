@@ -2123,6 +2123,7 @@ async fn refresh_one_live_source(
     } else {
         playlist::parse_txt(&text, &src.spec)
     };
+    let live_format = if is_m3u { "m3u" } else { "txt" };
     warnings.append(&mut parsed.warnings);
 
     if parsed.channel_count() == 0 {
@@ -2141,6 +2142,7 @@ async fn refresh_one_live_source(
         .config
         .commit_live_source(
             id,
+            live_format,
             parsed.groups,
             LiveSourceReport {
                 source_id: id.to_owned(),
@@ -3104,7 +3106,9 @@ pub async fn fetch_image(
     //   剥掉后 → HTTP 200、约 5KB 正常 JPEG
     //
     // 所以这里先按 `@` 切出干净 URL，并把内嵌的 Referer 解析出来备用。
-    let mut url = url;
+    // 来源脚本把图片交给「本机 9978 代理」时，解包出真实图片地址再走本机
+    // 的代理解析 / 证书放宽逻辑；只接受 do=py|js 的脚本封面代理。
+    let mut url = crate::proxy_url::unwrap_source_local_proxy(&url).unwrap_or(url);
     let mut embedded_referer: Option<String> = None;
     if let Some(at) = url.find('@') {
         let tail = url[at + 1..].to_string();
@@ -4106,6 +4110,8 @@ pub async fn search_aggregate(
     // 会混进新作用域的结果列表里（表现为「切了订阅还显示旧订阅的条目」）。
     // 前端按这个 id 丢弃不属于当前这次搜索的推送；旧客户端不传时为空串，行为不变。
     query_id: Option<String>,
+    // 用户点「重搜」时传 true：跳过下面的 60 秒结果缓存，强制重新请求各站点。
+    force_refresh: Option<bool>,
 ) -> Result<AggPage> {
     if keyword.trim().is_empty() {
         return Err(Error::BadParams("搜索词不能为空".into()));
@@ -4130,7 +4136,16 @@ pub async fn search_aggregate(
         all_subs.unwrap_or(false),
         sub_id.clone().unwrap_or_default()
     );
-    if let Some(hit) = search_cache.get(&cache_key) {
+    let force_refresh = force_refresh.unwrap_or(false);
+    if force_refresh {
+        // 同时删掉旧条目：若这次强制刷新结果为 0 条，旧缓存也不能留在后面
+        // 被下一次普通搜索命中（否则看似重搜了，下一次又回到旧结果）。
+        search_cache.remove(&cache_key);
+        state.logger.info(
+            "search",
+            &format!("「{}」强制重搜：跳过缓存，重新聚合", keyword.trim()),
+        );
+    } else if let Some(hit) = search_cache.get(&cache_key) {
         state.logger.info(
             "search",
             &format!("「{}」命中缓存，直接返回（{} 条）", keyword.trim(), hit.total_items),
@@ -4775,14 +4790,75 @@ pub struct UpdateInfo {
     /// GitHub 最新 Release 的 tag（查询失败为空串）。
     pub latest: String,
     /// 当前版本（或最新已发布版本）的更新要点，关于页「检查更新」时展示。
-    pub notes: Vec<String>,
+    /// 每项由小标题 + 具体说明组成，前端按「小标题 + 明细」分层渲染。
+    pub notes: Vec<ReleaseNoteSection>,
+}
+
+/// 更新要点：加粗小标题 + 下方具体说明
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseNoteSection {
+    pub title: String,
+    pub details: Vec<String>,
 }
 
 /// 当前版本的更新要点（与 README 「更新内容」同步维护；发新版时在这里追加）。
 ///
 /// 只在编译期常量里，不走网络：GitHub 被限流/离线时也能看到「这版改了什么」。
-pub const RELEASE_NOTES: &[&str] = &[
-    "直播、点播及直播源管理弹窗的「在线订阅 / 本地导入」分区支持点击标题收起 / 展开：标题保留收起箭头与数量，折叠仅隐藏该分区列表，不影响当前选中项、右侧站点 / 真实分类与直播频道内容",
+pub const RELEASE_NOTES: &[(&str, &[&str])] = &[
+    (
+        "修复内置播放器「有声音无画面」",
+        &[
+            "新增画面输出看门狗：内置内核起播后若声音与进度正常推进、却始终没有视频帧输出（例如 H.265 / AV1 等 WebView2 无法解码的视频轨），自动保留当前进度切换到 mpv 内核继续播放",
+            "画质增强滤镜从外层画面容器移到 <video> 元素本身，避免部分显卡驱动下因额外合成层导致视频画面丢失；正常的 H.264 / AAC 流不会误触发回退",
+        ],
+    ),
+    (
+        "完善 mpv 进度拖动缓冲提示",
+        &[
+            "mpv 内核拖动进度条或等待精确 seek 落位时，控制坞右侧按钮组前会显示带转圈图标的「正在缓冲…」提示，落位后自动消失",
+            "提示位于 WebView 可见安全区内、mpv 原生画面窗口之上不可遮盖；只压缩中间弹性空白，不挤动两侧按钮",
+            "保持原有键盘快进 / 快退（← →）与音量（↑ ↓）热键行为，快进时不弹出控制条功能名称提示",
+        ],
+    ),
+    (
+        "修复搜索「重搜」不生效与历史漏记",
+        &[
+            "「重搜」现在会显式绕过并清除后端 60 秒搜索结果缓存，真正重新并发请求当前作用域的各站点，列表、耗时与失败源都会刷新为最新结果",
+            "搜索结果页自带的搜索框提交新关键词时同步写入搜索历史；连续搜索短词与更长的全名等不同关键词会分别保留，最近搜索置顶，下拉框聚焦时自动刷新",
+        ],
+    ),
+    (
+        "自动域名解析与大型订阅源兼容修复",
+        &[
+            "Rust 主控、Python 宿主与 Node / drpy 宿主统一接入 DoH 自动域名解析（阿里 / 腾讯 DNS-over-HTTPS，失败回退系统 DNS）：绕过本地 DNS 污染与错误解析，自动获取源站真实可用地址，提升大型多站点订阅的分类、搜索、详情、封面与播放成功率",
+            "识别并安全解包来源脚本返回的本机封面 / 播放代理地址（127.0.0.1:9978/proxy?do=py|js&url=...），修复封面全部空白以及部分源「详情正常但无法播放」",
+            "聚合搜索上限从 128 提到 256，并发 12 → 24、单源超时 12s → 20s、全局 40s → 60s：150+ 站点的大型订阅不再被截断，更多慢源能在本轮返回结果",
+            "后台 JAR 自动补齐只处理真正需要 Jar 的站点，不再为 Python / JS 站点反复下载 404 的共享 jar；全站片源海报封面改为完整显示（contain），不再裁切封面边缘",
+        ],
+    ),
+    (
+        "点播「切换站点」面板重做与配置分组",
+        &[
+            "左栏改为「在线订阅 / 本地导入」两张可收起来源卡片；在线订阅按配置类型分为「JSON 配置」「MD5 配置」两组并显示点播 / 直播类型与配置徽标（含猫爪 .js.md5 订阅），选中项自动滚入可见区",
+            "本地导入新增「添加文件」与「选择文件夹」入口，单击文件夹即可递归导入其中的 .py / .js / .mjs 脚本；脚本行只显示类型标与不含扩展名的脚本名",
+            "右侧在线站点改为自适应多列卡片网格、本地真实分类改为紧凑网格，并补齐加载 / 失败 / 空态样式",
+            "右侧列表按订阅 / 本地脚本自动记忆当前或上次站点 / 真实分类与滚动位置，重新打开面板或切换来源时自动定位并标记「当前 / 上次」",
+        ],
+    ),
+    (
+        "直播源增加配置格式标记",
+        &[
+            "直播源管理弹窗与直播页左侧直播源列表显示真实识别的直播配置格式徽标（M3U 配置 / TXT 配置 / HTML 直播等），与点播的 JSON / MD5 配置区分",
+            "后端刷新直播源时识别并持久化格式，旧配置按地址后缀兜底推断",
+        ],
+    ),
+    (
+        "点播顶栏来源标记统一",
+        &[
+            "点播页顶栏与「切换站点」面板的来源分区统一：当前使用在线站点时显示「在线订阅」，选中本地导入的 .py / .js 脚本时显示「本地导入」；下方片源条仍显示具体站点 / 脚本名",
+        ],
+    ),
 ];
 
 /// 发布入口的序列化形态。
@@ -4834,7 +4910,13 @@ pub async fn check_update() -> Result<UpdateInfo> {
         mirrors,
         has_update,
         latest,
-        notes: RELEASE_NOTES.iter().map(|s| s.to_string()).collect(),
+        notes: RELEASE_NOTES
+            .iter()
+            .map(|(title, details)| ReleaseNoteSection {
+                title: title.to_string(),
+                details: details.iter().map(|s| s.to_string()).collect(),
+            })
+            .collect(),
     })
 }
 

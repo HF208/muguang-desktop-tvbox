@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Focusable } from '../components/Focusable'
 import { Modal, ModalInput } from '../components/Modal'
 import { LiveSourceDialog, sourceLabel } from '../components/LiveSourceDialog'
+import { LiveFormatBadge } from '../components/LiveFormatBadge'
 import { IconPulse, IconRefresh, IconSub } from '../components/Icons'
 import { TopBar } from '../components/TopBar'
 import type { PushToast } from '../components/Toast'
@@ -37,6 +38,7 @@ import { onApp } from '../lib/appEvents'
 import { sortChannelsByName } from '../lib/liveSort'
 import { readLastLiveChannelId, rememberLiveChannelId } from '../lib/liveMemory'
 import { isLocalLiveSource } from '../lib/liveSourceKind'
+import { liveFormatOfSource, normalizeLiveFormat } from '../lib/liveFormat'
 import './Live.css'
 
 /** 每页频道数。60 个一页在 1080p 下一屏 5 行以上，翻页手感最好。 */
@@ -343,7 +345,13 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
     const kw = groupFilter.trim().toLowerCase()
     const buckets = new Map<
       string,
-      { label: string; groups: LiveGroup[]; section: 'online' | 'local' }
+      {
+        label: string
+        groups: LiveGroup[]
+        section: 'online' | 'local'
+        /** 直播配置格式：独立源来自 LiveSource.format，订阅自带源来自 LiveGroup.format */
+        format: string
+      }
     >()
 
     for (const s of sources) {
@@ -351,6 +359,7 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
         label: sourceLabel(s),
         groups: [],
         section: isLocalLiveSource(s) ? 'local' : 'online',
+        format: liveFormatOfSource(s),
       })
     }
     const localSourceIds = new Set(
@@ -366,9 +375,14 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
           // 订阅自带的分组归「在线订阅」；极端情况下独立本地源的
           // 分组没落到源 id 上时，按 origin 再兜底认一次本地归属。
           section: localSourceIds.has(g.origin || '') ? 'local' : 'online',
+          format: '',
         })
       }
       const b = buckets.get(owner)!
+      if (!b.format) {
+        const gf = normalizeLiveFormat(g.format)
+        if (gf !== 'unknown') b.format = gf
+      }
       if (kw) {
         const hit =
           g.name.toLowerCase().includes(kw) ||
@@ -389,6 +403,7 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
     return entries.map(([id, b]) => ({
       id,
       label: b.label,
+      format: b.format,
       groups: b.groups,
       section: b.section,
       channels: b.groups.reduce((n, g) => n + g.channels.length, 0),
@@ -926,6 +941,10 @@ export function LivePage({ onBack, onPlayed, toast }: LiveProps) {
                                   <span className="live__bucket-name u-ellipsis">
                                     {bucket.label}
                                   </span>
+                                  <LiveFormatBadge
+                                    format={bucket.format}
+                                    className="live__bucket-fmt"
+                                  />
                                   <span className="live__group-count u-dim">
                                     {bucket.channels}
                                   </span>

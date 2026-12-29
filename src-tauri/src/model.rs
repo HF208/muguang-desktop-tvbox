@@ -510,6 +510,11 @@ pub struct LiveGroup {
     /// 老快照里没有这个字段，`default` 保证反序列化不失败（显示为「订阅自带」）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
+    /// 这份分组解析自哪种直播配置格式：`m3u` / `txt` / `html`。
+    ///
+    /// 老快照没有该字段，反序列化默认为空；前端在为空时会按地址后缀兜底。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub format: String,
     /// 归属：订阅 id（`sub...`）或独立直播源 id（`live...`）。
     ///
     /// ## 为什么需要它
@@ -816,6 +821,9 @@ pub struct LiveSource {
     /// 分组数
     #[serde(default)]
     pub group_count: u32,
+    /// 识别到的直播配置格式：`m3u` / `txt`（旧配置没有该字段时为空）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub format: String,
     /// 上次成功刷新时间（epoch ms）
     #[serde(default)]
     pub fetched_at_ms: i64,

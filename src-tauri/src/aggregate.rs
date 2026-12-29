@@ -38,19 +38,22 @@ use crate::runtime::pool::RuntimePool;
 ///
 /// 现在压到 12：配合 `process.rs` 的 `MAX_LIVE_JVM = 8` 硬闸门，
 /// 最多 8 个 JVM 并存。搜索会比以前慢一些，但不会再卡死机器。
-const MAX_CONCURRENCY: usize = 12;
+/// 并发从 12 提到 24：大型聚合订阅有 150+ 个源，配合 DoH 后多数源
+/// 1~4 秒内返回，需要更高的并行度才能在全局预算内覆盖尽可能多的站点；
+/// 与进程池 MAX_LIVE_PROCS_HARD=24 对齐，JVM 仍有 MAX_LIVE_JVM 硬闸门保护。
+const MAX_CONCURRENCY: usize = 24;
 /// 单源搜索超时。
 ///
 /// 共享 JVM 内并发压到了 6（蜘蛛代码非线程安全，高并发会抛
 /// ArrayStoreException），所以单个源排队时间变长。
 /// 给 12 秒：既能让源算完，又不会让卡死的源长期占位。
-const PER_SOURCE_TIMEOUT_MS: u64 = 12_000;
+const PER_SOURCE_TIMEOUT_MS: u64 = 20_000;
 /// 整体搜索超时（兜底）。
 ///
 /// 84 个源、共享 JVM 内并发 6、单源上限 12 秒：
 /// 最坏情况 84/6 × 12 ≈ 168 秒，但绝大多数源 1~3 秒就回，
 /// 实测 15 秒左右能跑完。给 40 秒兜底，兼顾慢源与用户耐心。
-const GLOBAL_TIMEOUT_MS: u64 = 40_000;
+const GLOBAL_TIMEOUT_MS: u64 = 60_000;
 
 /// 单个源的搜索结果。
 #[derive(Debug, Clone)]
@@ -193,7 +196,10 @@ where
     // 共享 JVM 内并发现在是 24（对齐 SpiderRunner 的线程池），
     // 84 个源约 3.5 轮、10 秒内可跑完，所以放宽到 128，
     // 单个订阅可以完整覆盖；跨全部订阅（514 个可搜）时才会截断。
-    const MAX_TARGETS: usize = 128;
+    // 快播订阅现在有 155 个可搜站点，旧上限 128 会把尾部 27 个源直接
+    // 截断、永远搜不到（「他们搜索功能坏了」的根因之一）。放宽到 256，
+    // 单订阅 150+ 源可完整覆盖；全部订阅场景仍会按上限截断。
+    const MAX_TARGETS: usize = 256;
     if targets.len() > MAX_TARGETS {
         targets.truncate(MAX_TARGETS);
     }

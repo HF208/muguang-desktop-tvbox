@@ -408,6 +408,12 @@ pub async fn ensure_jars_for_sub(
     let mut wanted: Vec<String> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for spec in pool.all_specs().await {
+        // 只有 Jar 运行时会真正加载 spec.jar 字段；Python / JS / drpy 源虽然
+        // 配置里可能也带了一个 jar（快播 138 个站点共用的 pg.jar 已 404），
+        // 但那不会被执行——对它们后台下载只会产生无意义的失败警告与网络请求。
+        if spec.kind != crate::model::RuntimeKind::Jar {
+            continue;
+        }
         if spec.jar.trim().is_empty() {
             continue;
         }

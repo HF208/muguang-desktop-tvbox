@@ -736,6 +736,7 @@ impl ConfigStore {
                         id: g.id.clone(),
                         name: g.name.clone(),
                         source: g.source.clone(),
+                        format: g.format.clone(),
                         // 记录归属订阅：直播页据此只显示「当前订阅」的分组
                         origin: sub.id.clone(),
                         channels: Vec::new(),
@@ -996,6 +997,7 @@ impl ConfigStore {
             name: name.trim().to_string(),
             channel_count: 0,
             group_count: 0,
+            format: String::new(),
             fetched_at_ms: 0,
             enabled: true,
             last_error: None,
@@ -1049,6 +1051,7 @@ impl ConfigStore {
     pub async fn commit_live_source(
         &self,
         id: &str,
+        format: &str,
         groups: Vec<LiveGroup>,
         report: LiveSourceReport,
     ) -> Result<LiveSourceReport> {
@@ -1072,6 +1075,9 @@ impl ConfigStore {
         if let Some(s) = list.iter_mut().find(|s| s.id == id) {
             s.channel_count = channels;
             s.group_count = gcount;
+            if !format.is_empty() {
+                s.format = format.to_string();
+            }
             s.fetched_at_ms = snap.fetched_at_ms;
             s.last_error = if report.warnings.is_empty() {
                 None

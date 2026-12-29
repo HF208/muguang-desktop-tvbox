@@ -64,6 +64,9 @@ pub fn parse_m3u(text: &str, origin: &str) -> ParsedPlaylist {
     }
 
     out.groups = merge_channels(builder, origin);
+    for g in &mut out.groups {
+        g.format = "m3u".into();
+    }
     out
 }
 
@@ -152,6 +155,9 @@ pub fn parse_txt(text: &str, origin: &str) -> ParsedPlaylist {
         return out;
     }
     out.groups = merge_channels(raw, origin);
+    for g in &mut out.groups {
+        g.format = "txt".into();
+    }
     out
 }
 
@@ -414,6 +420,8 @@ fn merge_channels(raw: Vec<RawChannel>, origin: &str) -> Vec<LiveGroup> {
                 // 记住这份分组的来源名，直播页左栏据此做「源 → 分组」两级展示。
                 // 源名不是正经名字（用户自己加的链接）时留空，前端归到「订阅自带」。
                 source: named_origin.clone().unwrap_or_default(),
+                // 具体是 m3u 还是 txt 由 parse_m3u / parse_txt 在返回前统一写入。
+                format: String::new(),
                 // 解析阶段还不知道归属是哪个订阅/独立源，
                 // 由 `reload_merged` 落快照时回填。
                 origin: String::new(),
@@ -651,6 +659,7 @@ mod tests {
                     http://b/1.m3u8\n";
         let p = parse_m3u(text, "test");
         assert_eq!(p.channel_count(), 1, "同名频道应被合并");
+        assert!(p.groups.iter().all(|g| g.format == "m3u"), "m3u 解析结果应带 m3u 格式标记");
         let ch = &p.groups[0].channels[0];
         assert_eq!(ch.name, "CCTV-1 综合");
         assert_eq!(ch.urls.len(), 2, "应合并为 fallback 链");
@@ -663,6 +672,7 @@ mod tests {
         let text = "CCTV1|http://a|http://b\n湖南卫视,http://c\n";
         let p = parse_txt(text, "test");
         assert_eq!(p.channel_count(), 2);
+        assert!(p.groups.iter().all(|g| g.format == "txt"), "txt 解析结果应带 txt 格式标记");
         let cctv = &p.groups[0].channels[0];
         assert_eq!(cctv.urls.len(), 2);
     }

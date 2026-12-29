@@ -4,8 +4,6 @@
 
 <img src="docs/assets/banner.svg" alt="暮光桌面版 TVBox" width="100%" />
 
-<br />
-
 ### 把手机端 TVBox 的订阅体系，搬进 Windows 客厅
 
 <p>
@@ -17,7 +15,7 @@
 
 <br />
 
-[**📥 下载安装**](#download) &nbsp;·&nbsp; [**✨ 核心亮点**](#highlights) &nbsp;·&nbsp; [**🖼️ 界面预览**](#preview) &nbsp;·&nbsp; [**🆕 更新日志**](#updates) &nbsp;·&nbsp; [**🏗️ 技术架构**](#architecture) &nbsp;·&nbsp; [**🛠️ 开发**](#development)
+[**📥 下载安装**](#download) &nbsp;·&nbsp; [**✨ 核心亮点**](#highlights) &nbsp;·&nbsp; [**🖼️ 界面预览**](#preview) &nbsp;·&nbsp; [**☕ 赞赏支持**](#donate) &nbsp;·&nbsp; [**🆕 更新日志**](#updates) &nbsp;·&nbsp; [**🏗️ 技术架构**](#architecture) &nbsp;·&nbsp; [**🛠️ 开发指南**](#development)
 
 </div>
 
@@ -27,30 +25,27 @@
 
 ## 📥 下载安装
 
+<p align="center"><sub>Windows 10 / 11 · 免安装便携版 · 解压即用 · 所有运行时随包提供</sub></p>
+
 <div align="center">
 
-[![下载 v0.2.8](https://img.shields.io/badge/⬇_下载_v0.2.8-muguang--v0.2.8.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.8/muguang-v0.2.8.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
-
-<br />
-
-**最新版本 v0.2.8** &nbsp;·&nbsp; **207.6 MB** &nbsp;·&nbsp; Windows 便携版（7z 整卷）
-MD5 校验：`54123802F3CA340E90BE89CFC0B3C7B3`
+[![下载 v0.2.9](https://img.shields.io/badge/⬇_下载_v0.2.9-muguang--v0.2.9.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.9/muguang-v0.2.9.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
 
 </div>
+
+| 📦 当前版本 | 🗜️ 安装包体积 | 🔐 MD5 校验 |
+|:---:|:---:|:---:|
+| **v0.2.9（最新）** | **207.6 MB** | `A494937E32F01C5E4E014BE5DAEEF4E0` |
 
 > [!TIP]
 > **正式发布包是空壳离线版**：不含任何订阅、网盘账号、Cookie、观看历史、偏好设置、缓存或日志记录，首次启动会弹出免责声明；内置豆瓣源，零订阅也能看到首页推荐。
 > `mpv`、JRE、Python、Node 等运行时全部随包提供，**解压即用，无需联网下载**。
 
-### 三步开始使用
+### 🚀 三步开始使用
 
-> Windows，需先安装 [7-Zip](https://www.7-zip.org/)。
-
-```diff
-+ 1. 下载 muguang-v0.2.8.7z
-+ 2. 右键 → 7-Zip → 解压到任意目录
-+ 3. 双击 暮光.exe 即可运行（便携版，无需安装）
-```
+| ① 下载 | ② 解压 | ③ 启动 |
+|:---:|:---:|:---:|
+| 下载 `muguang-v0.2.9.7z`<br /><sub>Windows 需先安装 [7-Zip](https://www.7-zip.org/)</sub> | 右键 → **7-Zip** → 解压到任意目录 | 双击 **暮光.exe** 即可运行<br /><sub>便携版，无需安装</sub> |
 
 > [!IMPORTANT]
 > **解压后请保持目录结构完整**：`runtime/`、`sidecars/`、`dist/` 必须与 `暮光.exe` 同级，否则 JAR / Python / JS 源将无法启动。
@@ -70,7 +65,8 @@ MD5 校验：`54123802F3CA340E90BE89CFC0B3C7B3`
 
 | 版本 | 安装包 | 体积 | MD5 |
 |:---:|:---|:---:|:---:|
-| **v0.2.8（最新）** | [muguang-v0.2.8.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.8/muguang-v0.2.8.7z) | 207.6 MB | `54123802F3CA340E90BE89CFC0B3C7B3` |
+| **v0.2.9（最新）** | [muguang-v0.2.9.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.9/muguang-v0.2.9.7z) | 207.6 MB | `A494937E32F01C5E4E014BE5DAEEF4E0` |
+| v0.2.8 | [muguang-v0.2.8.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.8/muguang-v0.2.8.7z) | 207.6 MB | `54123802F3CA340E90BE89CFC0B3C7B3` |
 | v0.2.7 | [muguang-v0.2.7.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.7/muguang-v0.2.7.7z) | 207.6 MB | `73EC6BF64F7130E3615E75409E544920` |
 | v0.2.6 | [muguang-v0.2.6.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.6/muguang-v0.2.6.7z) | 207.6 MB | `937040F7144B5F3D7939A221669EB6D9` |
 | v0.2.5 | [muguang-v0.2.5.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.5/muguang-v0.2.5.7z) | 207.6 MB | `226F45E67521D21608F1E94E50A78E46` |
@@ -94,16 +90,16 @@ MD5 校验：`54123802F3CA340E90BE89CFC0B3C7B3`
 
 <table>
 <tr>
-<td width="33%" valign="top">
+<td width="50%" valign="top">
 
 ### 🎬 双播放内核
 
-**默认内置 · 解码失败自动切 mpv**
+**默认内置 · 解码失败 / 有声音无画面自动切 mpv**
 
-内置 `<video>` 负责日常播放：点击暂停、拖动进度、全屏都是网页原生交互。遇到 H.265 / AV1 / 私有协议等内置放不了的格式，自动切到 mpv 并保留当前进度。
+内置 `<video>` 负责日常播放：点击暂停、拖动进度、全屏都是网页原生交互。遇到 H.265 / AV1 / 私有协议等内置放不了的格式，或有声音却始终没有画面时，自动保留当前进度切到 mpv；mpv 拖动进度条也会显示「正在缓冲…」提示。
 
 </td>
-<td width="33%" valign="top">
+<td width="50%" valign="top">
 
 ### 🧩 四类源执行器
 
@@ -112,18 +108,18 @@ MD5 校验：`54123802F3CA340E90BE89CFC0B3C7B3`
 沿用存量 TVBox 源生态，统一 NDJSON JSON-RPC 调度；每条请求独立超时，进程池隔离，异常自动退避重启。
 
 </td>
-<td width="33%" valign="top">
+</tr>
+<tr>
+<td width="50%" valign="top">
 
 ### 📺 10-foot UI
 
-**几何四向焦点导航**
+**几何四向焦点导航 · 遥控器友好**
 
-影院深色界面 + 蓝紫 / 青蓝强调色，专为大屏与客厅设计；方向键、遥控器、鼠标都能顺畅操作。
+影院深色界面 + 蓝紫 / 青蓝强调色，专为大屏与客厅设计；方向键、遥控器、鼠标都能顺畅操作，播放页控制条同样响应键盘焦点。
 
 </td>
-</tr>
-<tr>
-<td width="33%" valign="top">
+<td width="50%" valign="top">
 
 ### ☁️ 网盘直连与浏览
 
@@ -132,16 +128,18 @@ MD5 校验：`54123802F3CA340E90BE89CFC0B3C7B3`
 官方页面扫码登录，Cookie 自动落盘与自愈；网盘源支持逐层进入文件夹、返回上一级；CDN 直链透传 Range，选集、拖动更稳。
 
 </td>
-<td width="33%" valign="top">
+</tr>
+<tr>
+<td width="50%" valign="top">
 
 ### 📡 直播多协议
 
 **组播中继 · 健康探测 · EPG**
 
-支持订阅与本地 m3u / txt 源，频道按自然序排列；udp/rtp 转本地 HTTP，带健康探测、电子节目单与画质增强。
+支持订阅与本地 m3u / txt 源，频道按自然序排列；udp/rtp 转本地 HTTP，带健康探测、电子节目单与画质增强；直播源显示真实配置格式徽标。
 
 </td>
-<td width="33%" valign="top">
+<td width="50%" valign="top">
 
 ### 🔍 聚合搜索与自愈
 
@@ -173,12 +171,87 @@ MD5 校验：`54123802F3CA340E90BE89CFC0B3C7B3`
 
 ---
 
+<a name="donate"></a>
+
+## ☕ 赞赏支持
+
+<div align="center">
+
+<img src="docs/assets/donate-card.svg" alt="赞赏支持 · 请暮光喝一杯咖啡" width="100%" />
+
+</div>
+
+> **如果暮光曾帮你少折腾一次、多陪家人看一部好片，欢迎请作者喝一杯咖啡。**
+>
+> 从订阅解析、内置播放器到直播、网盘与聚合搜索，暮光是一行行代码、一次次深夜调试打磨出来的小工具。它没有广告，也不卖会员——你的每一份赞赏，都会变成下一个版本里更稳的光。
+
+| ⭐ 点一个 Star | 💬 提一条反馈 | ☕ 请作者喝杯咖啡 |
+|:---:|:---:|:---:|
+| 让更多需要它的人看见暮光 | 到 Issues 里说问题、提想法 | 支付宝扫一扫上方收款码 |
+| 最轻也最有力的支持 | 每一条我都会认真看 | **赞赏随心 · 心意无价** |
+
+> [!NOTE]
+> **赞赏完全自愿**，不解锁任何功能，也不影响暮光继续免费、无广告地更新。不打赏，也一样可以愉快使用所有功能。
+> 收款码不清晰时可直接查看[支付宝收款码原图](docs/assets/donate-alipay.jpg)。
+
+<p align="center"><sub>感谢每一位使用暮光、提出问题、帮忙测试和默默支持的朋友。<br />愿每一次打开暮光，都有一部好片在等你。</sub></p>
+
+---
+
 <a name="updates"></a>
 
 ## 🆕 更新日志
 
+<p align="center"><sub>加粗小标题是这一版最值得关注的改动，下方明细是具体修复与体验变化。</sub></p>
+
 <details open>
-<summary><b>v0.2.8</b> · 2026/12/28 · 最新发布 · 1 项交互改进</summary>
+<summary><b>v0.2.9</b> · 2026/12/29 · 最新发布 · 7 项修复与改进</summary>
+
+<br />
+
+### 1. 修复内置播放器「有声音无画面」
+
+- 新增画面输出看门狗：内置内核起播后若声音与进度正常推进、却始终没有视频帧输出（例如 H.265 / AV1 等 WebView2 无法解码的视频轨），自动保留当前进度切换到 mpv 内核继续播放。
+- 画质增强滤镜从外层画面容器移到 `<video>` 元素本身，避免部分显卡驱动下因额外合成层导致视频画面丢失；正常的 H.264 / AAC 流不会误触发回退。
+
+### 2. 完善 mpv 进度拖动缓冲提示
+
+- mpv 内核拖动进度条或等待精确 seek 落位时，控制坞右侧按钮组前会显示带转圈图标的「正在缓冲…」提示，落位后自动消失。
+- 提示位于 WebView 可见安全区内、mpv 原生画面窗口之上不可遮盖；只压缩中间弹性空白，不挤动两侧按钮。
+- 保持原有键盘快进 / 快退（← →）与音量（↑ ↓）热键行为，快进时不弹出控制条功能名称提示。
+
+### 3. 修复搜索「重搜」不生效与历史漏记
+
+- 「重搜」现在会显式绕过并清除后端 60 秒搜索结果缓存，真正重新并发请求当前作用域的各站点，列表、耗时与失败源都会刷新为最新结果。
+- 搜索结果页自带的搜索框提交新关键词时同步写入搜索历史；连续搜索短词与更长的全名等不同关键词会分别保留，最近搜索置顶，下拉框聚焦时自动刷新。
+
+### 4. 自动域名解析与大型订阅源兼容修复
+
+- Rust 主控、Python 宿主与 Node / drpy 宿主统一接入 DoH 自动域名解析（阿里 / 腾讯 DNS-over-HTTPS，失败回退系统 DNS）：绕过本地 DNS 污染与错误解析，自动获取源站真实可用地址，提升大型多站点订阅的分类、搜索、详情、封面与播放成功率。
+- 识别并安全解包来源脚本返回的本机封面 / 播放代理地址（`127.0.0.1:9978/proxy?do=py|js&url=...`），修复封面全部空白以及部分源「详情正常但无法播放」。
+- 聚合搜索上限从 128 提到 256，并发 12 → 24、单源超时 12s → 20s、全局 40s → 60s：150+ 站点的大型订阅不再被截断，更多慢源能在本轮返回结果。
+- 后台 JAR 自动补齐只处理真正需要 Jar 的站点，不再为 Python / JS 站点反复下载 404 的共享 jar；全站片源海报封面改为完整显示（`contain`），不再裁切封面边缘。
+
+### 5. 点播「切换站点」面板重做与配置分组
+
+- 左栏改为「在线订阅 / 本地导入」两张可收起来源卡片；在线订阅按配置类型分为「JSON 配置」「MD5 配置」两组并显示点播 / 直播类型与配置徽标（含猫爪 `.js.md5` 订阅），选中项自动滚入可见区。
+- 本地导入新增「添加文件」与「选择文件夹」入口，单击文件夹即可递归导入其中的 `.py` / `.js` / `.mjs` 脚本；脚本行只显示类型标与不含扩展名的脚本名。
+- 右侧在线站点改为自适应多列卡片网格、本地真实分类改为紧凑网格，并补齐加载 / 失败 / 空态样式。
+- 右侧列表按订阅 / 本地脚本自动记忆当前或上次站点 / 真实分类与滚动位置，重新打开面板或切换来源时自动定位并标记「当前 / 上次」。
+
+### 6. 直播源增加配置格式标记
+
+- 直播源管理弹窗与直播页左侧直播源列表显示真实识别的直播配置格式徽标（M3U 配置 / TXT 配置 / HTML 直播等），与点播的 JSON / MD5 配置区分。
+- 后端刷新直播源时识别并持久化格式，旧配置按地址后缀兜底推断。
+
+### 7. 点播顶栏来源标记统一
+
+- 点播页顶栏与「切换站点」面板的来源分区统一：当前使用在线站点时显示「在线订阅」，选中本地导入的 `.py` / `.js` 脚本时显示「本地导入」；下方片源条仍显示具体站点 / 脚本名。
+
+</details>
+
+<details>
+<summary><b>v0.2.8</b> · 2026/12/28 · 1 项交互改进</summary>
 
 <br />
 
@@ -259,7 +332,7 @@ MD5 校验：`54123802F3CA340E90BE89CFC0B3C7B3`
 
 **2. 移除关于页外部社群入口**
 
-删除关于页的外部群组卡片、群号、复制按钮与提示文案，同时清理不再使用的群组/复制图标和相关样式，页面只保留开源仓库与版本更新入口。
+删除关于页的外部社群卡片、复制按钮与提示文案，同时清理不再使用的相关图标和样式，页面只保留开源仓库与版本更新入口。
 
 </details>
 
@@ -365,6 +438,8 @@ MD5 校验：`54123802F3CA340E90BE89CFC0B3C7B3`
 
 ## 🏗️ 技术架构
 
+<p align="center"><sub>React + Rust + 多语言执行器，前端、内核与源宿主各司其职。</sub></p>
+
 ```mermaid
 flowchart LR
     A["React 18 + TypeScript<br/>10-foot UI · 四向焦点"] -->|Tauri IPC| B["Rust 主控<br/>命令调度 · 状态管理"]
@@ -433,6 +508,8 @@ flowchart LR
 
 ## 📋 能力矩阵
 
+<p align="center"><sub>按层拆分的已实现能力与 v0.2.9 实机验证记录。</sub></p>
+
 <details open>
 <summary><b>已实现能力 · 23 项</b></summary>
 
@@ -443,7 +520,7 @@ flowchart LR
 | Tauri 2 壳 + 10-foot UI + 四向焦点导航 | ✅ | `src/`、`src/hooks/useSpatialNav.ts` |
 | 四语言源执行器（NDJSON JSON-RPC） | ✅ | `src-tauri/src/runtime/`、`sidecars/` |
 | 进程池：硬超时 / 熔断 / 退避重启 / 并发限流 | ✅ | `src-tauri/src/runtime/pool.rs` |
-| **双播放内核**：默认内置，解码失败自动切 mpv | ✅ | `src-tauri/src/player/`、`src/components/VideoEngine.tsx` |
+| **双播放内核**：默认内置，解码失败 / 有声音无画面自动切 mpv；mpv 拖动进度显示「正在缓冲…」 | ✅ | `src-tauri/src/player/`、`src/components/VideoEngine.tsx`、`src/pages/Player.tsx` |
 | 播放器缺失自愈（按需安装，多源 + 重试） | ✅ | `src-tauri/src/assets.rs` |
 | 播放地址解析（`parse=1`：直链 / JSON / Base64 / JS 四级） | ✅ | `src-tauri/src/player/resolve.rs` |
 | GPU / 硬解能力探测 | ✅ | `src-tauri/src/player/gpu.rs` |
@@ -458,7 +535,7 @@ flowchart LR
 | **弹幕**：内置内核弹幕层 + mpv 整集 ASS 字幕轨 | ✅ | `src-tauri/src/danmaku.rs`、`src/lib/danmakuAss.ts` |
 | **本地视频**：中文路径、文件夹连播、双内核切换 | ✅ | `src-tauri/src/localmedia.rs`、`src/pages/Player.tsx` |
 | **直播播放页换台面板**（上一台/下一台、分组筛选、频道搜索、换台记忆） | ✅ | `src/components/LiveChannelPanel.tsx`、`src/pages/Player.tsx` |
-| **来源分组与分类横滑**（点播/直播区分在线订阅与本地导入且分区可收起；点播面板添加本地脚本并读取真实分类；分类与子分类箭头、滚轮、拖动横向滑动） | ✅ | `src/components/SourcePicker.tsx`、`src/components/HScroll.tsx`、`src/pages/Live.tsx`、`src/lib/liveSourceKind.ts` |
+| **来源分组与配置格式**（点播/直播区分在线订阅与本地导入且分区可收起；点播在线订阅按 JSON / MD5 配置分组，本地导入可单击选择文件夹递归导入脚本；直播源按 M3U / TXT 等真实格式标记；点播面板添加本地脚本并读取真实分类；分类与子分类箭头、滚轮、拖动横向滑动） | ✅ | `src/components/SourcePicker.tsx`、`src/components/HScroll.tsx`、`src/components/LiveFormatBadge.tsx`、`src/lib/liveFormat.ts`、`src/pages/Live.tsx`、`src/lib/liveSourceKind.ts` |
 | **本地 py / js 脚本源**（导入文件/文件夹、变成独立站点、切换订阅保留） | ✅ | `src-tauri/src/config/store.rs`、`sidecars/python-host/`、`sidecars/drpy-host/` |
 | **猫爪 Catpaw JS 插件源**（`.js.md5` → 共享 Node 服务 → `/config` + `/spider/...`） | ✅ | `src-tauri/src/runtime/catpaw.rs`、`catpaw_runner.cjs` |
 | Win10 LTSC / 1909 兼容（WebView2 检测 + 安装 + 原生提示） | ✅ | `src-tauri/src/winsupport.rs` |
@@ -467,13 +544,25 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>✅ 验证状态（v0.2.8）</b></summary>
+<summary><b>✅ 验证状态（v0.2.9）</b></summary>
 
 <br />
 
 | 验证项 | 结果 |
 |:---|:---|
 | Rust release 构建 / TypeScript 严格模式 / Vite 生产构建 | ✅ 全部通过 |
+| 点播「切换站点」面板新版布局 | ✅ 实机：顶栏图标与上下文、两张来源卡片、在线订阅按 JSON 配置 / MD5 配置分组并显示类型与格式徽标、本地导入「添加文件 / 选择文件夹」入口、多列在线站点网格、紧凑真实分类网格、加载 / 空态与收起展开均正常 |
+| 点播页顶栏来源标记统一 | ✅ 实机：选中本地导入的 .py / .js 脚本时顶栏显示「本地导入」，切回在线站点显示「在线订阅」；片源条仍显示具体站点 / 脚本名 |
+| 内置播放器「有声音无画面」兜底 | ✅ 实机：正常 H.264 / AAC HLS 流有画面不误切；无视频帧的音频流 / 无法出画的视频轨会在约 4 秒后自动携带进度切换 mpv，并提示原因 |
+| mpv 拖动进度条缓冲提示 | ✅ 实机：mpv 内核拖动进度条与等待精确 seek 落位期间控制坞显示带转圈的「正在缓冲…」，落位后自动消失，不挤动两侧控件 |
+| 键盘快进 / 快退与控制条提示 | ✅ 实机：← → 快进 / 快退、↑ ↓ 音量热键正常；快进时不移动控制条焦点、不弹出功能名称提示 |
+| 搜索「重搜」强制刷新 | ✅ 实机：搜索页点「重搜」会传 forceRefresh，后端日志显示「强制重搜：跳过缓存，重新聚合」并重新请求当前作用域站点，旧缓存同步失效 |
+| 搜索历史记录 | ✅ 实机：首页搜索短词后在结果页改搜更长的全名，历史中两条分别保留且最近搜索在前；测试后已清理测试历史 |
+| 自动域名解析与大型订阅源修复 | ✅ 实机：Cargo / TypeScript 检查通过；代表性订阅源经 DoH 自动解析与本机代理解包后首页、封面与搜索恢复 |
+| 海报封面完整显示 | ✅ 实机：点播 / 搜索 / 历史 / 详情封面统一 contain 完整显示，不裁切；自签名图床与本机代理解包封面均成功加载 |
+| 直播源配置格式标记 | ✅ 实机：直播源管理弹窗与直播页左侧来源列表显示 M3U 配置 / TXT 配置等真实格式徽标，与点播 JSON / MD5 配置区分；临时 M3U / TXT 直播源刷新后格式正确，旧配置按后缀兜底 |
+| 本地导入单击选择文件夹 | ✅ 实机：面板内「选择文件夹」按钮一键调用目录选择框并递归导入其中的 .py / .js 脚本，重复导入跳过已有脚本 |
+| 切换站点右侧列表自动记忆定位 | ✅ 实机：在线站点按订阅记忆并定位当前站点；本地脚本按脚本记忆并定位当前真实分类，手动滚动位置可恢复，「当前 / 上次」标记正确 |
 | 在线订阅 / 本地导入分区收起展开 | ✅ 实机：点播面板、直播左栏与直播源弹窗均可用标题折叠 / 展开，箭头与数量状态正确；折叠不影响当前选中与右侧站点 / 真实分类 / 频道内容 |
 | 点播「切换站点」来源分组与本地脚本真实分类 | ✅ 实机：左侧逐行显示 .js / .py 文件名与类型标；点击「添加本地导入」选择真实 .py 脚本后立即列出并读取真实分类；右侧点击分类直接进入对应栏目，在线订阅保持不变 |
 | 点播真实分类横向滑动 | ✅ 实机：一级分类 / 子分类箭头点击、滚轮转换与按住拖动均生效，内容不溢出时隐藏箭头 |
@@ -483,7 +572,7 @@ flowchart LR
 | 点播页面隔离 | ✅ 点播控制条无换台入口，换台面板不挂载、点播流程无改动 |
 | 本地 py 脚本（模块级 / class Spider / 同目录辅助模块） | ✅ 首页、分类、搜索、详情、播放全链路通过 |
 | 本地 js 脚本（CommonJS / ESM / FongMi 风格） | ✅ 首页、分类、搜索、详情、播放全链路通过 |
-| 关于页外部社群痕迹 | ✅ 群号、按钮、文案、图标与样式已全部删除 |
+| 关于页外部社群痕迹 | ✅ 外部社群卡片、按钮、文案、图标与样式已全部删除 |
 | 猫爪 `.js.md5` 订阅（潇洒 / 王二小） | ✅ 去 `.md5` 下载并校验 MD5，分别加载 65 / 97 个站点 |
 | 猫爪站点全链路（首页 / 分类 / 搜索 / 详情 / 播放） | ✅ IPC 实测通过；订阅切换后插件服务按需自动重启 |
 | 内置内核本地连播（3 个视频，2 次自动跳集） | ✅ 自动跳转至末集并在片尾正常停止 |
@@ -498,6 +587,8 @@ flowchart LR
 <a name="decisions"></a>
 
 ## 🎯 关键设计决策
+
+<p align="center"><sub>为什么这样选型，而不是看起来更简单的方案。</sub></p>
 
 <details>
 <summary><b>1. 为什么是 Tauri 2 而不是 Electron</b></summary>
@@ -579,6 +670,8 @@ MD5 只能防下载损坏，**防不了投毒**——攻击者把配置和 MD5 �
 
 ## 🧱 构建形态与运行时
 
+<p align="center"><sub>全量离线包与精简版的区别，以及随包附带的运行时资源。</sub></p>
+
 | 形态 | 体积 | 播放器 | 适用场景 |
 |:---|:---:|:---|:---|
 | 精简版 `-Lite` | 约 53 MB | 首次播放自动下载（约 33 MB，多源 + 重试） | 联网分发、网盘分享 |
@@ -632,6 +725,8 @@ powershell -File scripts\verify-mpv-install.ps1 -Source D:\path\mpv-x86_64.7z
 
 ## 🛠️ 开发指南
 
+<p align="center"><sub>从环境自检到构建安装包的完整命令。</sub></p>
+
 ```powershell
 # 0. 环境自检（推荐先跑一次，会告诉你缺什么、怎么补）
 powershell -ExecutionPolicy Bypass -File scripts\check-env.ps1
@@ -662,6 +757,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Bundle -Lite
 
 ## 🖥️ 系统要求
 
+<p align="center"><sub>运行暮光所需的最低系统与运行时环境。</sub></p>
+
 | 要求 | 说明 |
 |:---|:---|
 | **Windows** | 推荐 Windows 10 22H2 (19045)+ / Windows 11；含 Win10 1809 LTSC / 1909 兼容路径 |
@@ -674,6 +771,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Bundle -Lite
 <a name="limits"></a>
 
 ## ⚠️ 已知限制
+
+<p align="center"><sub>当前版本有意保留的边界与取舍。</sub></p>
 
 > [!WARNING]
 > 这些是当前版本的已知取舍，不是遗漏。
@@ -691,15 +790,21 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Bundle -Lite
 
 ## 📄 协议与文档
 
+<p align="center"><sub>前端、Rust 与各源宿主之间的唯一通信契约。</sub></p>
+
 所有源执行器的通信契约见 [docs/IPC-CONTRACT.md](docs/IPC-CONTRACT.md)。
 
 修改协议必须同时改三处：`docs/IPC-CONTRACT.md`、`src-tauri/src/model.rs`、`src/lib/types.ts`。
+
+---
 
 <br />
 
 <div align="center">
 
-**[⬆ 回到顶部](#top)**
+**[⬆ 回到顶部](#top)** &nbsp;·&nbsp; [下载安装](#download) &nbsp;·&nbsp; [赞赏支持](#donate) &nbsp;·&nbsp; [更新日志](#updates)
+
+<br />
 
 <sub>为客厅大屏而做 · 暮光桌面版 TVBox</sub>
 

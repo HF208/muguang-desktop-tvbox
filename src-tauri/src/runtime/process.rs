@@ -1319,6 +1319,14 @@ impl ProcessRuntime {
                 return Err(Error::Unsupported(hint));
             }
         }
+        // Python/JS 源常把播放地址包装成 `http://127.0.0.1:9978/proxy?do=py&url=...`
+        // （或 do=js），但这两种侧车并没有实现 9978 代理；真正可播的是 url= 里的原始
+        // 地址。安全解包后交给内置/宿主播放代理，避免「详情正常、点了播放没反应」。
+        for u in out.iter_mut() {
+            if let Some(real) = crate::proxy_url::unwrap_source_local_proxy(&u.url) {
+                u.url = real;
+            }
+        }
         /**
          * ## 网盘源给出的本机代理地址缺关键参数时，别把坏地址交给播放器
          *

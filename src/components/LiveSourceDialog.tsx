@@ -14,8 +14,10 @@ import { useState } from 'react'
 import { Focusable } from './Focusable'
 import { IconAlert, IconPulse, IconRefresh, IconTrash } from './Icons'
 import { Modal } from './Modal'
+import { LiveFormatBadge } from './LiveFormatBadge'
 import type { LiveSource } from '../lib/types'
 import { isLocalLiveSource } from '../lib/liveSourceKind'
+import { liveFormatOfSource } from '../lib/liveFormat'
 import './LiveSourceDialog.css'
 
 interface LiveSourceDialogProps {
@@ -84,6 +86,7 @@ export function LiveSourceDialog({
 
   const renderSource = (s: LiveSource) => {
     const busy = busyId === s.id
+    const liveFormat = liveFormatOfSource(s)
     return (
       <div
         key={s.id}
@@ -104,6 +107,7 @@ export function LiveSourceDialog({
           <span className="lsd__name u-ellipsis" title={s.name || s.spec}>
             {sourceLabel(s)}
           </span>
+          <LiveFormatBadge format={liveFormat} className="lsd__fmt" />
           <span className="lsd__count u-dim">{s.channelCount} 台</span>
         </div>
 

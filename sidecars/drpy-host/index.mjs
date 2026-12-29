@@ -5,6 +5,7 @@
 //   - 单请求异常不杀进程（try/catch + uncaughtException + unhandledRejection 兜底）
 //   - 每请求 timeoutMs 到点回 TIMEOUT 并放弃该 Promise，继续服务下一行
 
+import './doh-bootstrap.cjs';
 import readline from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

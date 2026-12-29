@@ -13,6 +13,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DOH_BOOTSTRAP = fileURLToPath(new URL('./doh-bootstrap.cjs', import.meta.url));
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) MediaHub/1.0';
 
@@ -186,7 +189,7 @@ export function reqSync(url, opt = {}) {
   try {
     const out = execFileSync(
       process.execPath,
-      ['-e', worker, String(url), method, JSON.stringify(headers), body, String(timeoutMs), tmpFile],
+      ['--require', DOH_BOOTSTRAP, '-e', worker, String(url), method, JSON.stringify(headers), body, String(timeoutMs), tmpFile],
       { encoding: 'utf8', timeout: hardTimeout, maxBuffer: 32 * 1024 * 1024 },
     );
     const r = JSON.parse(out);

@@ -32,7 +32,7 @@ import {
   weatherSearchCity,
   weatherSetCity,
 } from '../lib/ipc'
-import type { ReleaseMirror } from '../lib/ipc'
+import type { ReleaseMirror, UpdateNoteSection } from '../lib/ipc'
 import { adfilterGet, adfilterSet, screenshotOpenDir } from '../lib/ipc'
 import type { AppInfo, GpuInfo, LogLine, Site, Weather, WeatherCity } from '../lib/types'
 import { errText } from '../lib/types'
@@ -549,7 +549,7 @@ function AboutPanel({ toast }: { toast: PushToast }) {
     latest: string
     hasUpdate: boolean
     mirrors: ReleaseMirror[]
-    notes: string[]
+    notes: UpdateNoteSection[]
   } | null>(null)
 
   useEffect(() => {
@@ -680,10 +680,19 @@ function AboutPanel({ toast }: { toast: PushToast }) {
               <div className="about__notes-title">本次更新内容（v{update.hasUpdate && update.latest ? update.latest.replace(/^v/i, '') : update.current}）</div>
               <ul className="about__notes-list">
                 {update.notes.map((n, i) => (
-                  <li key={i}>
-                    {/* 序号自己渲染：源数据只放正文，编号随条目数变化，不会和正文里的「1.」打架 */}
-                    <span className="about__notes-no">{i + 1}.</span>
-                    <span>{n}</span>
+                  <li key={i} className="about__note-item">
+                    {/* 小标题单独成行、加粗高对比，下面才是具体修复明细 */}
+                    <div className="about__note-head">
+                      <span className="about__notes-no">{i + 1}.</span>
+                      <span className="about__note-title">{n.title}</span>
+                    </div>
+                    {n.details.length > 0 ? (
+                      <ul className="about__note-details">
+                        {n.details.map((d, j) => (
+                          <li key={j}>{d}</li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </li>
                 ))}
               </ul>

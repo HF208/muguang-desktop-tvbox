@@ -60,6 +60,7 @@ import {
   savePosition,
   snapshotUsable,
 } from '../lib/vodMemory'
+import { rememberLocalCatPick, rememberLocalScript } from '../lib/pickerMemory'
 
 /**
  * 「推荐」这个虚拟分类的 id。
@@ -321,10 +322,25 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
   )
 
   /** 当前正在使用/正在加载的站点名，用于空状态提示 */
-  const currentSiteName = useMemo(
-    () => sites.find((s) => s.key === siteKey)?.name || '',
+  const currentSite = useMemo(
+    () => sites.find((s) => s.key === siteKey),
     [sites, siteKey],
   )
+  const currentSiteName = currentSite?.name || ''
+  /**
+   * 顶栏标题跟随当前站点归属，并与「切换站点」面板的来源分区统一：
+   * - 本地导入的 .py / .js 脚本 → 「本地导入」；
+   * - 在线订阅的站点 → 「在线订阅」（不再显示具体订阅名「快播」等）。
+   *
+   * 本地脚本不属于任何在线订阅，选中它时 activeSub 仍是之前的在线订阅；
+   * 所以必须先按当前站点的 origin 判断，不能直接取 activeSub.name。
+   */
+  const isLocalSite = currentSite?.origin === LOCAL_SOURCE_ORIGIN
+  const pageTitle = isLocalSite
+    ? '本地导入'
+    : currentSite || activeSub
+      ? '在线订阅'
+      : '点播'
 
   /**
    * 当前订阅下的站点，**按订阅快照里的原始顺序**。
@@ -347,6 +363,18 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
       .sort((a, b) => a.order - b.order)
       .map((s) => s.key)
   }, [sites, activeId])
+
+  /**
+   * 本地 .py/.js 脚本当前所在的真实分类同步给「切换站点」面板记忆：
+   * 用户即使在点播页内通过分类标签切换栏目，下次打开面板也会自动定位到它。
+   */
+  useEffect(() => {
+    if (!siteKey || !activeCat || activeCat === HOME_CAT) return
+    const s = sites.find((x) => x.key === siteKey)
+    if (s?.origin !== LOCAL_SOURCE_ORIGIN) return
+    rememberLocalCatPick(siteKey, activeCat)
+    rememberLocalScript(siteKey)
+  }, [siteKey, activeCat, sites])
 
   /**
    * 载入指定站点。
@@ -841,7 +869,7 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
   return (
     <div className="vod">
       <TopBar
-        title={activeSub ? `${activeSub.name}` : '点播'}
+        title={pageTitle}
         showBack
         onBack={onBack}
         scrolled={scrolled}
@@ -1192,6 +1220,7 @@ export function VodPage({ onBack, onOpenItem, toast }: VodProps) {
         sites={sites}
         activeSubId={activeId}
         activeSiteKey={siteKey}
+        activeCategory={activeCat}
         toast={toast}
         onRefreshSites={async () => {
           const s = await snapshot()

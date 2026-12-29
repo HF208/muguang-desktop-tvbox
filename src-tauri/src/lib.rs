@@ -19,6 +19,7 @@ mod danmaku;
 mod douban_fallback;
 mod douban_search;
 mod discover;
+mod doh;
 mod error;
 mod history;
 mod live;
@@ -28,6 +29,7 @@ mod model;
 mod pandrive;
 mod pan_cloud;
 mod player;
+mod proxy_url;
 mod runtime;
 mod screenshot;
 mod state;
@@ -159,6 +161,8 @@ pub fn run() {
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(30))
             .user_agent("Muguang/1.0")
+            // 自动 DoH 域名解析：绕过本地 DNS 污染；失败自动回退系统 DNS
+            .dns_resolver(Arc::new(crate::doh::DohResolver::new()))
             // TVBox 源站里大量站点用 IP 直连 + 自签名证书
             // （实测 `https://23.225.11.173:8443/...` 的海报就是这样，
             // curl 能取、WebView2 直接拦掉）。放开证书校验，

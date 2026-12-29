@@ -313,6 +313,21 @@ export function VideoEngine({
    */
   const endedFiredRef = useRef(false)
   /**
+   * 内置内核「有声音无画面」兜底状态。
+   *
+   * 有些视频轨 WebView2 解不了（典型是 H.265 / AV1 / 10-bit H.264），
+   * 但同一条流里的 AAC 音频却能正常解码。此时 `<video>` 不一定会派发
+   * `error`：currentTime 照样推进、声音也正常，只是视频帧永远不输出。
+   * 仅靠 onErr 的 error 事件不会触发回退 mpv，用户看到的就是黑屏有声。
+   *
+   * 这里用看门狗在真正起播后观察 4 秒：若播放进度确实在走，却始终
+   * 没有视频尺寸 / 没有一帧被提交给合成器，就自动通知上层切 mpv。
+   */
+  const videoFrameSeenRef = useRef(false)
+  const noPictureReportedRef = useRef(false)
+  const noPictureTimerRef = useRef<number | null>(null)
+  const rvfcHandleRef = useRef<number | null>(null)
+  /**
    * 是否正在等待起播/缓冲。
    *
    * 低带宽源（实测 0.07MB/s）下一个分片要下 10–24 秒，
@@ -388,6 +403,23 @@ export function VideoEngine({
     let disposed = false
     // 新地址 = 新的一集：允许这一集再次上报「播完」（连播靠它驱动下一集）。
     endedFiredRef.current = false
+    // 新地址重新开始「是否出过画面」的检测；上一集的结果不能带到下一集
+    videoFrameSeenRef.current = false
+    noPictureReportedRef.current = false
+    if (noPictureTimerRef.current !== null) {
+      window.clearTimeout(noPictureTimerRef.current)
+      noPictureTimerRef.current = null
+    }
+    if (rvfcHandleRef.current !== null) {
+      try {
+        ;(
+          v as HTMLVideoElement & { cancelVideoFrameCallback?: (handle: number) => void }
+        ).cancelVideoFrameCallback?.(rvfcHandleRef.current)
+      } catch {
+        /* 忽略 */
+      }
+      rvfcHandleRef.current = null
+    }
     setError('')
     setBuffering(true)
     setBufSec(0)
@@ -773,10 +805,70 @@ export function VideoEngine({
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
+    const rvfcVideo = v as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+      cancelVideoFrameCallback?: (handle: number) => void
+    }
+    const hasRvfc = typeof rvfcVideo.requestVideoFrameCallback === 'function'
+
+    /** 注册一次「首帧已提交给合成器」监听（Chromium 支持 rVFC）。 */
+    const requestFrameProbe = () => {
+      if (!hasRvfc || rvfcHandleRef.current !== null) return
+      if (videoFrameSeenRef.current || noPictureReportedRef.current) return
+      try {
+        rvfcHandleRef.current = rvfcVideo.requestVideoFrameCallback!(() => {
+          rvfcHandleRef.current = null
+          videoFrameSeenRef.current = true
+        })
+      } catch {
+        rvfcHandleRef.current = null
+      }
+    }
+
+    /**
+     * 起播后开始监测「声音在放但画面没出」。
+     *
+     * - 必须实际在播放（未暂停 / 未结束 / 无 error），且 4 秒内 currentTime
+     *   至少前进 0.25 秒，排除起播慢和纯缓冲；
+     * - 有视频尺寸 ≠ 一定有画面：若 Chromium 支持 rVFC，还要求至少提交过
+     *   一帧；不支持 rVFC 时退回用 videoWidth/Height === 0 判断。
+     * - 只上报一次，避免反复 toast；上层切到 mpv 后组件会卸载。
+     */
+    const armNoPictureWatchdog = () => {
+      if (noPictureReportedRef.current || noPictureTimerRef.current !== null) return
+      if (v.paused || v.ended || v.error) return
+      const startPos = v.currentTime
+      noPictureTimerRef.current = window.setTimeout(() => {
+        noPictureTimerRef.current = null
+        if (noPictureReportedRef.current || v.paused || v.ended || v.error) return
+        const progressed = v.currentTime - startPos
+        // 4 秒才走了不到 0.25 秒 = 在缓冲 / 卡住，不是「有声无画面」
+        if (progressed < 0.25) return
+        const w = v.videoWidth || 0
+        const h = v.videoHeight || 0
+        let decodedFrames = -1
+        try {
+          decodedFrames = v.getVideoPlaybackQuality().totalVideoFrames
+        } catch {
+          decodedFrames = -1
+        }
+        const noVideoTrack = w === 0 || h === 0
+        const noPresentedFrame = hasRvfc && !videoFrameSeenRef.current
+        if (noVideoTrack || noPresentedFrame) {
+          noPictureReportedRef.current = true
+          const detail =
+            `分辨率 ${w}x${h}，已解码帧 ${decodedFrames >= 0 ? decodedFrames : '未知'}，` +
+            `进度 +${progressed.toFixed(1)}s`
+          void uiLog(`[引擎] 检测到有声无画面（${detail}），自动切换 mpv`, 'warn')
+          onFallbackRef.current('只有声音没有画面（视频轨未能解码或画面未输出）')
+        }
+      }, 4000)
+    }
 
     const onTime = () => emit()
     const onMeta = () => {
       emit()
+      requestFrameProbe()
       // 自动开播（浏览器允许时）
       void v.play().catch(() => {})
     }
@@ -803,6 +895,8 @@ export function VideoEngine({
     const onPlaying = () => {
       setBuffering(false)
       emit()
+      requestFrameProbe()
+      armNoPictureWatchdog()
     }
     const updateBuf = () => {
       try {
@@ -905,6 +999,18 @@ export function VideoEngine({
     // 永远不成立，这正是「所有站点都不能连播」的原因。
     v.addEventListener('ended', onNativeEnded)
     return () => {
+    if (noPictureTimerRef.current !== null) {
+      window.clearTimeout(noPictureTimerRef.current)
+      noPictureTimerRef.current = null
+    }
+    if (rvfcHandleRef.current !== null) {
+      try {
+        rvfcVideo.cancelVideoFrameCallback?.(rvfcHandleRef.current)
+      } catch {
+        /* 忽略 */
+      }
+      rvfcHandleRef.current = null
+    }
     v.removeEventListener('timeupdate', onTime)
     v.removeEventListener('timeupdate', checkEnded)
     v.removeEventListener('durationchange', onTime)

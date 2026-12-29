@@ -34,6 +34,7 @@ import {
 } from '../lib/ipc'
 import type { Item, Subscription } from '../lib/types'
 import { errText, shortRemarks } from '../lib/types'
+import { pushSearchHistory } from '../lib/searchHistory'
 import './Search.css'
 
 interface SearchProps {
@@ -189,9 +190,12 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
     })
   }, [])
 
-  const run = async (kw: string, scope = scopeSub) => {
+  const run = async (kw: string, scope = scopeSub, forceRefresh = false) => {
     const k = kw.trim()
     if (!k) return
+    // 搜索页自己的搜索框不经过 TopBar，这里必须一并写入搜索历史，
+    // 否则从首页搜「武田」后在结果页改搜「武田怜香」时不会记录第二个词。
+    pushSearchHistory(k)
     const seq = ++runSeqRef.current
     const queryId = `q${seq}-${Date.now()}`
     activeQueryIdRef.current = queryId
@@ -206,8 +210,8 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
     // 流式：每有一个源返回就并入列表，快源先显示
     partialCount.current = 0
     try {
-      // scope 非空 → 只搜该订阅；空 → 跨全部订阅
-      const r = await searchAggregate(k, false, !scope, scope || undefined, queryId)
+      // scope 非空 → 只搜该订阅；空 → 跨全部订阅；forceRefresh 绕过后端 TTL 缓存
+      const r = await searchAggregate(k, false, !scope, scope || undefined, queryId, forceRefresh)
       // 这次搜索已经被更新的搜索取代（用户很快又点了别的订阅）→ 直接丢掉旧结果
       if (seq !== runSeqRef.current) return
       setGroups(r.groups)
@@ -449,7 +453,9 @@ export function SearchPage({ initialKeyword, onBack, onOpenItem, toast }: Search
             const k = (input.trim() || keyword).trim()
             if (!k) return
             CACHE = null // 缓存作废，确保真的重新聚合
-            void run(k)
+            // 只清前端 CACHE 不够：后端 search_aggregate 还有 60 秒 TTL 缓存，
+            // 必须显式传 forceRefresh 才会真正重新请求各站点。
+            void run(k, scopeSub, true)
           }}
           ariaLabel="重新搜索"
           title="丢弃缓存，重新聚合一次（源恢复/订阅更新后用）"

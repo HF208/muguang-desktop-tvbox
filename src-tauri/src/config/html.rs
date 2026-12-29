@@ -549,6 +549,7 @@ fn build_groups(pairs: Vec<(String, String)>, origin: &str) -> Vec<LiveGroup> {
         id: gid,
         name: "HTML订阅".into(),
         source: String::new(),
+        format: "html".into(),
         // 归属留空：这里只是解析阶段产出的分组，
         // 真正落到快照时由 `reload_merged` 按订阅 id 回填。
         origin: String::new(),

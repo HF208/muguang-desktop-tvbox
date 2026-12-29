@@ -4443,17 +4443,7 @@ const FAST_FAILED_THRESHOLD = 3
           原生 mpv 子窗口用的「占位矩形」，本身必须保持空、纯黑。
       */}
       {engine === 'builtin' ? (
-        <div
-          className="player__stage"
-          // 画质增强：内置内核只有 CSS filter 可用。
-          // saturate + contrast + 轻微 brightness 让画面更通透锐利，
-          // 这是「近似」而不是真正的渲染管线增强（那是 mpv 侧的事）。
-          style={
-            qualityOn
-              ? { filter: 'saturate(1.18) contrast(1.08) brightness(1.03)' }
-              : undefined
-          }
-        >
+        <div className="player__stage">
           {/* ## 解析中不要挂 VideoEngine
               历史续播拿到的是源站剧集标识，要先 play() 换直链。
               这段时间 playUrl 还是空串 —— 如果照旧挂上 <video src="">
@@ -4481,6 +4471,15 @@ const FAST_FAILED_THRESHOLD = 3
               // fillMode 打开时 cover（铺满但裁边），关闭时 contain（完整留黑边）。
               // 默认关闭：宁可有黑边也不切画面。
               className={fillMode ? 've__video--fill' : undefined}
+              // 画质增强：内置内核只有 CSS filter 可用。滤镜直接加在 <video>
+              // 本身而不是外层 .player__stage 容器上 —— 给父容器加 filter 会
+              // 强制建立独立合成层，在某些 WebView2 / 显卡驱动组合下会让视频帧
+              // 合成失败（只剩声音）；只作用于 video 元素更稳妥。
+              style={
+                qualityOn
+                  ? { filter: 'saturate(1.18) contrast(1.08) brightness(1.03)' }
+                  : undefined
+              }
             />
           )}
           {/* ## 试看提示
@@ -5068,6 +5067,16 @@ const FAST_FAILED_THRESHOLD = 3
             />
 
             <div className="player__spacer" />
+
+            {/* mpv 原生窗口在拖动进度条 / 精确 seek 等待落位期间没有自己的缓冲提示。
+                控制坞位于 WebView 可见安全区（不会被 mpv 子窗口盖住）；
+                放在右侧按钮组前，只压缩 spacer，不挤动控件位置。 */}
+            {engine === 'mpv' && (dragging !== null || pendingSeek !== null) ? (
+              <div className="player__buf-hint" role="status" aria-live="polite">
+                <span className="player__buf-spin" aria-hidden="true" />
+                <span>正在缓冲…</span>
+              </div>
+            ) : null}
 
             {/* ── 点播专属增强功能（直播时不显示） ── */}
             {!isLive ? (

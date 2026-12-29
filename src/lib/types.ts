@@ -169,6 +169,8 @@ export interface LiveChannel {
 export interface LiveGroup {
   id: string
   name: string
+  /** 该分组解析自哪种直播配置格式：`m3u` / `txt` / `html`（老快照可能为空） */
+  format?: string
   /**
    * 该分组来自哪一份直播源（`lives[].name`，如「电视台直播③」）。
    *
@@ -201,6 +203,8 @@ export interface LiveSource {
   name: string
   channelCount: number
   groupCount: number
+  /** 后端刷新时识别到的直播配置格式：`m3u` / `txt`（旧配置可能为空） */
+  format?: string
   fetchedAtMs: number
   enabled: boolean
   lastError?: string

@@ -484,6 +484,7 @@ export const searchAggregate = (
   allSubs = false,
   subId?: string,
   queryId?: string,
+  forceRefresh = false,
 ) =>
   call<AggPage>('search_aggregate', {
     keyword,
@@ -491,6 +492,7 @@ export const searchAggregate = (
     allSubs,
     subId: subId ?? null,
     queryId: queryId ?? '',
+    forceRefresh,
   })
 
 /**
@@ -1038,6 +1040,12 @@ export interface ReleaseMirror {
   note: string
 }
 
+/** 一条更新要点：小标题 + 下方具体说明 */
+export interface UpdateNoteSection {
+  title: string
+  details: string[]
+}
+
 /** 检查更新结果（GitHub Releases）。 */
 export interface UpdateInfo {
   current: string
@@ -1049,7 +1057,7 @@ export interface UpdateInfo {
   /** GitHub 最新 Release 的 tag（查询失败为空串） */
   latest: string
   /** 当前版本的更新要点（关于页「检查更新」时展示） */
-  notes?: string[]
+  notes?: UpdateNoteSection[]
 }
 
 export const checkUpdate = () => call<UpdateInfo>('check_update')
@@ -1141,7 +1149,7 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   switch (cmd) {
     case 'app_info':
       return mockResult<unknown>({
-        version: '0.2.8-mock',
+        version: '0.2.9-mock',
         os: 'windows (浏览器预览)',
         arch: 'x86_64',
         webview: 'mock',
@@ -1239,6 +1247,7 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
           name: '示例直播源',
           channelCount: 186,
           groupCount: 6,
+          format: 'm3u',
           fetchedAtMs: Date.now() - 600_000,
           enabled: true,
         },
@@ -1250,6 +1259,7 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
         name: String(args?.name ?? ''),
         channelCount: 120,
         groupCount: 4,
+        format: 'txt',
         fetchedAtMs: Date.now(),
         enabled: true,
       }) as Promise<T>
@@ -1272,6 +1282,7 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
         name: String(args?.name ?? '示例直播源'),
         channelCount: 186,
         groupCount: 6,
+        format: 'm3u',
         fetchedAtMs: Date.now(),
         enabled: args?.enabled === undefined ? true : Boolean(args.enabled),
       }) as Promise<T>
@@ -1317,15 +1328,20 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     case 'runtime_stats':
       return mockResult<unknown>({ pool: [], relay: [], uptimeMs: 123456, spawns: 3, errors: 1 }) as Promise<T>
     case 'diag_report':
-      return mockResult<unknown>('暮光 0.2.8-mock\n（浏览器预览环境，无真实诊断数据）') as Promise<T>
+      return mockResult<unknown>('暮光 0.2.9-mock\n（浏览器预览环境，无真实诊断数据）') as Promise<T>
     case 'check_update':
       return mockResult<unknown>({
-        current: '0.2.8-mock',
+        current: '0.2.9-mock',
         page: 'https://github.com/HF208/muguang-desktop-tvbox/releases',
         mirrors: [{ name: 'GitHub Releases', url: 'https://github.com/HF208/muguang-desktop-tvbox/releases', note: '最新版本都在这里发布' }],
         hasUpdate: false,
         latest: '',
-        notes: ['浏览器预览环境（mock）：更新内容以 README 与真实安装包为准'],
+        notes: [
+          {
+            title: '浏览器预览环境（mock）',
+            details: ['更新内容以 README 与真实安装包为准'],
+          },
+        ],
       }) as Promise<T>
     case 'ping_site':
       return mockResult<unknown>(123) as Promise<T>

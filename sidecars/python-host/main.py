@@ -31,6 +31,13 @@ if HERE not in sys.path:
 import compat  # noqa: E402  - 需要先插入 sys.path
 import spider_loader  # noqa: E402
 
+try:
+    import doh_resolver  # noqa: E402
+    doh_resolver.install()
+except Exception:
+    # 解析补丁失败不能影响宿主启动；退回系统 DNS
+    pass
+
 VERSION = "1.0.0"
 KIND = "py"
 DEFAULT_TIMEOUT_MS = 8000

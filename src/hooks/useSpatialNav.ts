@@ -465,6 +465,15 @@ export function useSpatialNavEngine(options: SpatialNavOptions): SpatialNavApi {
 
       const direction = directionFromEvent(ev)
       if (direction) {
+        // 播放页挂载期间方向键归播放器快捷键所有：←→ 快退/快进、↑↓ 音量。
+        // 不能再让焦点在控制条按钮间跟着移动——那会同时触发控制条功能高亮 /
+        // 名称提示，用户按 ←→ 想快进时却被跳动的焦点和提示字样干扰。
+        // 选集抽屉（.epp）与功能浮层（.psheet）里仍允许方向键做焦点导航。
+        if (playerOwnsKeys()) {
+          const inPlayerPanel =
+            ev.target instanceof Element && !!ev.target.closest('.epp, .psheet')
+          if (!inPlayerPanel) return
+        }
         ev.preventDefault()
         api.move(direction)
         return

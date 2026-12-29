@@ -74,6 +74,11 @@ impl<T> TtlCache<T> {
         self.inner.lock().clear();
     }
 
+    /// 删除单条缓存（例如用户点「重搜」要求刷新同一关键词时）
+    pub fn remove(&self, key: &str) {
+        self.inner.lock().remove(key);
+    }
+
     pub fn len(&self) -> usize {
         self.inner.lock().len()
     }
