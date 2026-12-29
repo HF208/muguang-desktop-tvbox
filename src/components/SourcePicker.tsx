@@ -43,6 +43,13 @@ import type { LocalScriptSource, SiteCategory } from '../lib/ipc'
 import type { Health, Site, Subscription } from '../lib/types'
 import { LOCAL_SOURCE_ORIGIN, errText } from '../lib/types'
 import {
+  SUB_CONFIG_GROUPS,
+  subConfigKind,
+  subFormatLabel,
+  subFormatTone,
+  type SubConfigKind,
+} from '../lib/subFormat'
+import {
   lastLocalScript,
   readLocalMemory,
   readSubMemory,
@@ -98,37 +105,6 @@ interface SourcePickerProps {
 interface LocalFileMeta {
   name: string
   path: string
-}
-
-/** 订阅格式徽标文案；配置类型会被归到 JSON / MD5 等分组。 */
-const SUB_FMT_LABEL: Record<string, string> = {
-  json: 'JSON 配置',
-  html: 'HTML 网页',
-  txt: 'TXT / M3U',
-  md5: 'MD5 配置',
-  encrypted: '已加密',
-  unknown: '未识别',
-}
-
-type SubConfigKind = 'json' | 'md5' | 'other'
-
-/**
- * 订阅的配置类型：点播订阅按 JSON 配置 / MD5 配置分成两组。
- *
- * 猫爪 `.js.md5` 订阅的地址本身是一个 MD5 校验文件（先校验再加载 JS 插件），
- * 内容解析后的快照仍是 JSON，后端因此把 fmt 记成 json；这里按订阅地址识别，
- * 把它归入 MD5 配置。普通的 md5 校验串（fmt === 'md5'）同样归入 MD5。
- */
-function subConfigKind(s: Subscription): SubConfigKind {
-  const spec = s.spec.trim()
-  if (s.fmt === 'md5' || /\.(?:js\.)?md5(?:[?#]|$)/i.test(spec)) return 'md5'
-  if (s.fmt === 'json') return 'json'
-  return 'other'
-}
-
-function subFormatLabel(s: Subscription): string {
-  if (subConfigKind(s) === 'md5') return 'MD5 配置'
-  return SUB_FMT_LABEL[s.fmt] ?? s.fmt
 }
 
 /** 订阅类型：点播 / 直播 / 点播+直播（与「订阅」页 kindOf 保持一致）。 */
@@ -579,18 +555,14 @@ export function SourcePicker({
   }
 
   const pickedName = subs.find((s) => s.id === pickedGroup)?.name || ''
-  /** 在线订阅按配置类型分组：JSON 配置 / MD5 配置 / 其他配置（仅保留非空分组） */
+  /** 在线订阅按配置类型分组：JSON / MD5 / M3U / TXT / HTML / 其他（仅保留非空分组） */
   const subGroups = useMemo(() => {
     const groups: {
       kind: SubConfigKind
       label: string
       hint: string
       items: Subscription[]
-    }[] = [
-      { kind: 'json', label: 'JSON 配置', hint: '标准订阅', items: [] },
-      { kind: 'md5', label: 'MD5 配置', hint: '猫爪 .js.md5', items: [] },
-      { kind: 'other', label: '其他配置', hint: 'HTML / TXT 等', items: [] },
-    ]
+    }[] = SUB_CONFIG_GROUPS.map((g) => ({ ...g, items: [] }))
     for (const s of subs) {
       const g = groups.find((x) => x.kind === subConfigKind(s))
       if (g) g.items.push(s)
@@ -735,9 +707,7 @@ export function SourcePicker({
                                   {s.name || '未命名'}
                                 </span>
                                 <span
-                                  className={`picker__sub-fmt picker__sub-fmt--${
-                                    subConfigKind(s) === 'md5' ? 'md5' : s.fmt
-                                  }`}
+                                  className={`picker__sub-fmt picker__sub-fmt--${subFormatTone(s)}`}
                                 >
                                   {subFormatLabel(s)}
                                 </span>

@@ -296,6 +296,17 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--slow) 16%, transparent);
 }
 
+.picker__subgroup-mark--m3u,
+.picker__subgroup-mark--txt {
+  background: #b48cff;
+  box-shadow: 0 0 0 2px rgba(180, 140, 255, 0.16);
+}
+
+.picker__subgroup-mark--html {
+  background: var(--ok);
+  box-shadow: 0 0 0 2px rgba(62, 207, 142, 0.16);
+}
+
 .picker__subgroup-title {
   flex: none;
   font-size: 0.68rem;
@@ -548,6 +559,16 @@
 .picker__sub-fmt--encrypted {
   background: rgba(255, 138, 76, 0.16);
   color: var(--warn, #ff8a4c);
+}
+
+.picker__sub-fmt--m3u {
+  background: rgba(180, 140, 255, 0.14);
+  color: var(--text-2);
+}
+
+.picker__sub-fmt--unknown {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-2);
 }
 
 .picker__item-name {

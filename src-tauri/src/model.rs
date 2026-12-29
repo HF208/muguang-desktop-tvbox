@@ -574,6 +574,13 @@ pub struct Subscription {
     #[serde(default)]
     pub name: String,
     pub fmt: SubFormat,
+    /// 直播配置的实际格式（`m3u` / `txt` / `html`），由刷新时解析出的直播分组识别。
+    ///
+    /// `SubFormat::Txt` 同时覆盖 M3U 与 TXT 两种直播配置，只看 `fmt` 无法区分；
+    /// 订阅页与「切换站点」面板的直播配置格式徽标需要这个字段来区分
+    /// 「M3U 配置 / TXT 配置 / HTML 直播」。旧配置没有该字段时为空，前端按地址兜底。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub live_format: String,
     pub revision: u32,
     pub fetched_at_ms: i64,
     pub vod_count: u32,

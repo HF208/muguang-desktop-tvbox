@@ -177,7 +177,7 @@ impl ConfigStore {
         std::fs::create_dir_all(&root)?;
         std::fs::create_dir_all(root.join("snapshots"))?;
 
-        let index = match std::fs::read_to_string(root.join("subs.json")) {
+        let mut index = match std::fs::read_to_string(root.join("subs.json")) {
             Ok(s) => {
                 // ## 必须剥掉 UTF-8 BOM
                 //
@@ -207,6 +207,29 @@ impl ConfigStore {
                 SubsIndex::default()
             }
         };
+
+        // ## 老配置回填直播格式（live_format）
+        //
+        // 订阅的 `fmt` 只能区分 json / txt / html —— M3U 与 TXT 直播源都会被
+        // sniff_format 归到 txt。真正的直播格式（m3u / txt / html）记在每个
+        // 快照的 live_groups[].format 里；老 subs.json 没有 live_format 字段，
+        // 启动时从当前快照回填一次，订阅页就能立即区分「M3U 配置 / TXT 配置」。
+        for s in index.items.iter_mut() {
+            if !s.live_format.is_empty() {
+                continue;
+            }
+            let p = root.join("snapshots").join(&s.id).join("a.json");
+            if let Some(snap) = read_json_no_bom::<Snapshot>(&p) {
+                if let Some(fmt) = snap
+                    .live_groups
+                    .iter()
+                    .map(|g| g.format.trim())
+                    .find(|f| !f.is_empty())
+                {
+                    s.live_format = fmt.to_string();
+                }
+            }
+        }
 
         let lives = match std::fs::read_to_string(root.join("lives.json")) {
             // 同 subs.json：剥 BOM 再解析，失败要留痕（不再静默吞掉）
@@ -358,6 +381,7 @@ impl ConfigStore {
             spec: spec.to_string(),
             name: name.trim().to_string(),
             fmt: SubFormat::Unknown,
+            live_format: String::new(),
             revision: 0,
             fetched_at_ms: 0,
             vod_count: 0,
@@ -595,6 +619,15 @@ impl ConfigStore {
             s.revision = reved.revision;
             s.fetched_at_ms = reved.fetched_at_ms;
             s.fmt = parse_fmt(&reved.format);
+            // 直播配置的实际格式（m3u / txt / html）：SubFormat::Txt 同时覆盖
+            // M3U 与 TXT，这里从解析出的直播分组里取真实格式，供界面区分徽标。
+            s.live_format = reved
+                .live_groups
+                .iter()
+                .map(|g| g.format.trim())
+                .find(|f| !f.is_empty())
+                .unwrap_or("")
+                .to_string();
             s.vod_count = vod;
             s.live_count = live;
             s.last_error = if warnings.is_empty() {
@@ -1167,4 +1200,71 @@ fn hash64(b: &[u8]) -> u64 {
         h = h.wrapping_mul(0x100_0000_01b3);
     }
     h
+}
+
+#[cfg(test)]
+mod live_format_tests {
+    use super::*;
+    use crate::model::{Health, LiveChannel, LiveGroup};
+
+    fn one_channel_group(format: &str, origin: &str) -> LiveGroup {
+        LiveGroup {
+            id: "g1".to_string(),
+            name: "央视".to_string(),
+            source: String::new(),
+            format: format.to_string(),
+            origin: origin.to_string(),
+            channels: vec![LiveChannel {
+                id: "c1".to_string(),
+                name: "CCTV-1".to_string(),
+                logo: None,
+                group_id: "g1".to_string(),
+                urls: vec!["http://a/1.m3u8".to_string()],
+                health: Health::Unknown,
+                epg_id: None,
+                latency_ms: None,
+            }],
+        }
+    }
+
+    #[tokio::test]
+    async fn 提交直播快照记录实际格式且旧配置从快照回填() {
+        let root = std::env::temp_dir().join(format!("muguang-livefmt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = ConfigStore::open(&root).await.unwrap();
+        let sub = store.add("http://example.test/live", "直播测试").await.unwrap();
+        let snap = Snapshot {
+            format: "txt".to_string(),
+            live_groups: vec![one_channel_group("m3u", &sub.id)],
+            ..Default::default()
+        };
+        let rep = store.commit(&sub.id, snap, true, vec![]).await.unwrap();
+        assert!(!rep.rolled_back);
+        let got = store.list().await.into_iter().find(|s| s.id == sub.id).unwrap();
+        assert_eq!(got.fmt, SubFormat::Txt);
+        assert_eq!(got.live_format, "m3u", "M3U 直播应与 TXT 区分（fmt 仍是 txt）");
+
+        let snap2 = Snapshot {
+            format: "txt".to_string(),
+            live_groups: vec![one_channel_group("txt", &sub.id)],
+            ..Default::default()
+        };
+        store.commit(&sub.id, snap2, true, vec![]).await.unwrap();
+        let got2 = store.list().await.into_iter().find(|s| s.id == sub.id).unwrap();
+        assert_eq!(got2.live_format, "txt");
+        drop(store);
+
+        // 模拟旧配置：把 subs.json 里的 liveFormat 删掉，重新打开应从快照回填
+        let idx_path = root.join("subs.json");
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&idx_path).unwrap()).unwrap();
+        for it in v["items"].as_array_mut().unwrap() {
+            it.as_object_mut().unwrap().remove("liveFormat");
+        }
+        std::fs::write(&idx_path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+        let store2 = ConfigStore::open(&root).await.unwrap();
+        let got3 = store2.list().await.into_iter().find(|s| s.id == sub.id).unwrap();
+        assert_eq!(got3.live_format, "txt", "旧配置应从当前快照回填直播格式");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

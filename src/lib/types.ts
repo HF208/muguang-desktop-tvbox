@@ -266,6 +266,11 @@ export interface Subscription {
   /** 用户自定义名称，空表示未命名（UI 用域名兜底） */
   name: string
   fmt: SubFormat
+  /**
+   * 直播配置的实际格式：`m3u` / `txt` / `html`（来自刷新时解析出的直播分组）。
+   * `fmt` 把 M3U 与 TXT 都归到 `txt`，要靠它区分直播配置格式；旧配置为空。
+   */
+  liveFormat?: string
   revision: number
   fetchedAtMs: number
   vodCount: number
