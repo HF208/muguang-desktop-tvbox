@@ -3293,6 +3293,75 @@ pub async fn local_media_scan(dir: String) -> Result<Vec<crate::localmedia::Loca
     Ok(crate::localmedia::scan_dir(&dir))
 }
 
+// ───────────────────────── 本地视频播放列表（持久化） ─────────────────────────
+//
+// 以前本地视频列表只在前端组件 state 里：进入播放页 / 返回 / 重新进入页面后
+// 组件卸载，列表清空，用户每次都要重新选文件。现在把导入过的路径保存到
+// data/config/local_playlist.json，进入页面时自动恢复。
+
+/// 读取已保存的本地视频播放列表（按磁盘现状重建条目，已删除的文件自动跳过）。
+#[tauri::command]
+pub async fn local_playlist_list(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<crate::localmedia::LocalMedia>> {
+    let p = crate::localmedia::playlist_path(state.config.root());
+    let paths = crate::localmedia::load_playlist(&p);
+    Ok(crate::localmedia::resolve_saved(&paths))
+}
+
+/// 把新导入的本地视频路径追加进播放列表并落盘，返回更新后的完整列表。
+#[tauri::command]
+pub async fn local_playlist_add(
+    state: State<'_, Arc<AppState>>,
+    paths: Vec<String>,
+) -> Result<Vec<crate::localmedia::LocalMedia>> {
+    let p = crate::localmedia::playlist_path(state.config.root());
+    let mut saved = crate::localmedia::load_playlist(&p);
+    let before = saved.len();
+    for x in paths {
+        let x = x.trim().to_string();
+        if !x.is_empty() && !saved.iter().any(|y| y == &x) {
+            // 只接受真实存在的媒体文件，避免把无效路径写进列表
+            if std::path::Path::new(&x).is_file() {
+                saved.push(x);
+            }
+        }
+    }
+    crate::localmedia::save_playlist(&p, &saved)
+        .map_err(|e| Error::Internal(format!("保存本地视频播放列表失败：{e}")))?;
+    if saved.len() != before {
+        state.logger.info(
+            "local",
+            &format!("本地视频播放列表：新增 {} 个，共 {} 个", saved.len() - before, saved.len()),
+        );
+    }
+    Ok(crate::localmedia::resolve_saved(&saved))
+}
+
+/// 从已保存的本地视频播放列表中移除一个文件（不删磁盘文件）。
+#[tauri::command]
+pub async fn local_playlist_remove(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+) -> Result<Vec<crate::localmedia::LocalMedia>> {
+    let p = crate::localmedia::playlist_path(state.config.root());
+    let mut saved = crate::localmedia::load_playlist(&p);
+    saved.retain(|x| x != &path);
+    crate::localmedia::save_playlist(&p, &saved)
+        .map_err(|e| Error::Internal(format!("保存本地视频播放列表失败：{e}")))?;
+    Ok(crate::localmedia::resolve_saved(&saved))
+}
+
+/// 清空本地视频播放列表（只清记录，不删除磁盘上的视频文件）。
+#[tauri::command]
+pub async fn local_playlist_clear(state: State<'_, Arc<AppState>>) -> Result<()> {
+    let p = crate::localmedia::playlist_path(state.config.root());
+    crate::localmedia::save_playlist(&p, &[])
+        .map_err(|e| Error::Internal(format!("清空本地视频播放列表失败：{e}")))?;
+    state.logger.info("local", "已清空本地视频播放列表");
+    Ok(())
+}
+
 /// 弹系统文件对话框选择媒体文件，直接返回解析好的条目。
 ///
 /// 用 Windows 原生 `GetOpenFileNameW` 而不是引入 tauri-plugin-dialog：
@@ -4814,25 +4883,17 @@ pub struct ReleaseNoteSection {
 /// 只在编译期常量里，不走网络：GitHub 被限流/离线时也能看到「这版改了什么」。
 pub const RELEASE_NOTES: &[(&str, &[&str])] = &[
     (
-        "订阅页按配置格式分组：MD5 配置单独区分",
+        "本地视频播放列表持久化保存",
         &[
-            "订阅页「已添加」列表按配置格式分组展示：JSON 配置 / MD5 配置 / M3U 配置 / TXT 配置 / HTML 配置 / 其他配置，每组显示数量与说明；猫爪 .js.md5 订阅（内容解析后是 JSON 快照，但地址是 MD5 校验入口）此前被标成「JSON 配置」，现在正确标为「MD5 配置」并与 JSON 配置分开",
-            "「切换站点」面板的在线订阅分组与格式徽标同步采用这套分类",
+            "导入本地视频 / 文件夹后，播放列表保存到 data/config/local_playlist.json：进入播放页再返回、或重启应用后自动恢复上次的播放列表，不再需要重新导入",
+            "只记录文件路径、不复制视频文件；按磁盘现状重建条目，已被移动或删除的文件自动跳过；「清空列表」同步清除已保存的记录",
         ],
     ),
     (
-        "直播源区分配置格式：M3U / TXT / HTML",
+        "订阅页分为「在线订阅」与「本地导入」两组",
         &[
-            "订阅记录新增直播配置实际格式：刷新订阅时从解析出的直播分组识别 m3u / txt / html 并保存；旧配置启动时自动从当前快照回填，无需手动刷新",
-            "订阅页的直播订阅与「切换站点」面板按真实配置格式显示 M3U 配置 / TXT 配置 / HTML 直播，不再把 M3U 与 TXT 合并成「TXT / M3U」；直播页源列表与直播源管理弹窗保留 M3U 配置 / TXT 配置 / HTML 直播徽标",
-        ],
-    ),
-    (
-        "订阅页界面改版",
-        &[
-            "顶部新增概览横幅：展示订阅中心标题、订阅 / 点播源 / 直播源 / 本地脚本数量统计，以及当前使用中的订阅与站点数",
-            "「添加订阅」与「本地脚本源」改为并排工具卡片：带图标、说明与支持格式图例（JSON / MD5 / M3U / TXT / HTML），输入框与导入按钮样式统一",
-            "已添加订阅卡片重新设计：名称、使用中 / 点播 / 配置格式徽标、等宽字体地址、元信息胶囊，按配置格式着色的左侧色条与分组标题；右侧操作按钮改为规整网格并区分开启态与危险态；筛选胶囊、空态、骨架屏与浅色主题同步适配",
+            "订阅页按来源分为两个可收起的分组：在线订阅包含添加订阅表单、按配置格式分组的已添加列表与全部 / 点播 / 直播筛选；本地导入包含本机 .py / .js 脚本的导入按钮与已导入脚本列表",
+            "顶部概览横幅统计口径同步为「在线订阅 / 本地导入」，点击分组标题可折叠 / 展开，折叠只改变显示，不影响当前订阅与已导入脚本",
         ],
     ),
 ];

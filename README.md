@@ -29,13 +29,13 @@
 
 <div align="center">
 
-[![下载 v0.2.12](https://img.shields.io/badge/⬇_下载_v0.2.12-muguang--v0.2.12.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.12/muguang-v0.2.12.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
+[![下载 v0.2.13](https://img.shields.io/badge/⬇_下载_v0.2.13-muguang--v0.2.13.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.13/muguang-v0.2.13.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
 
 </div>
 
 | 📦 当前版本 | 🗜️ 安装包体积 | 🔐 MD5 校验 |
 |:---:|:---:|:---:|
-| **v0.2.12（最新）** | **207.6 MB** | `AF785CD56ACA3039433EE8B1407A8C30` |
+| **v0.2.13（最新）** | **207.6 MB** | `604F66ADEB9AE903EBB91464B077F4F0` |
 
 > [!TIP]
 > **正式发布包是空壳离线版**：不含任何订阅、网盘账号、Cookie、观看历史、偏好设置、缓存或日志记录，首次启动会弹出免责声明；内置豆瓣源，零订阅也能看到首页推荐。
@@ -45,7 +45,7 @@
 
 | ① 下载 | ② 解压 | ③ 启动 |
 |:---:|:---:|:---:|
-| 下载 `muguang-v0.2.12.7z`<br /><sub>Windows 需先安装 [7-Zip](https://www.7-zip.org/)</sub> | 右键 → **7-Zip** → 解压到任意目录 | 双击 **暮光.exe** 即可运行<br /><sub>便携版，无需安装</sub> |
+| 下载 `muguang-v0.2.13.7z`<br /><sub>Windows 需先安装 [7-Zip](https://www.7-zip.org/)</sub> | 右键 → **7-Zip** → 解压到任意目录 | 双击 **暮光.exe** 即可运行<br /><sub>便携版，无需安装</sub> |
 
 > [!IMPORTANT]
 > **解压后请保持目录结构完整**：`runtime/`、`sidecars/`、`dist/` 必须与 `暮光.exe` 同级，否则 JAR / Python / JS 源将无法启动。
@@ -65,7 +65,8 @@
 
 | 版本 | 安装包 | 体积 | MD5 |
 |:---:|:---|:---:|:---:|
-| **v0.2.12（最新）** | [muguang-v0.2.12.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.12/muguang-v0.2.12.7z) | 207.6 MB | `AF785CD56ACA3039433EE8B1407A8C30` |
+| **v0.2.13（最新）** | [muguang-v0.2.13.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.13/muguang-v0.2.13.7z) | 207.6 MB | `604F66ADEB9AE903EBB91464B077F4F0` |
+| v0.2.12 | [muguang-v0.2.12.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.12/muguang-v0.2.12.7z) | 207.6 MB | `AF785CD56ACA3039433EE8B1407A8C30` |
 | v0.2.11 | [muguang-v0.2.11.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.11/muguang-v0.2.11.7z) | 207.6 MB | `A31C9D6984CFEF9007AE7ED35C1F5833` |
 | v0.2.10 | [muguang-v0.2.10.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.10/muguang-v0.2.10.7z) | 207.6 MB | `EF583A0F3C45E4DF803FC42D50FCEC0E` |
 | v0.2.9 | [muguang-v0.2.9.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.9/muguang-v0.2.9.7z) | 207.6 MB | `A494937E32F01C5E4E014BE5DAEEF4E0` |
@@ -208,7 +209,24 @@
 <p align="center"><sub>加粗小标题是这一版最值得关注的改动，下方明细是具体修复与体验变化。</sub></p>
 
 <details open>
-<summary><b>v0.2.12</b> · 2026/12/29 · 最新发布 · 3 项改进</summary>
+<summary><b>v0.2.13</b> · 2026/12/29 · 最新发布 · 2 项修复与改进</summary>
+
+<br />
+
+### 1. 本地视频播放列表持久化保存
+
+- 导入本地视频 / 文件夹后，文件路径保存到 `data/config/local_playlist.json`：进入播放页再返回、或重启应用后自动恢复上次的播放列表，不再需要重新导入。
+- 只记录路径、不复制视频文件；列表按磁盘现状重建，已被移动或删除的文件自动跳过；「清空列表」会同步清除已保存的记录。
+
+### 2. 订阅页分为「在线订阅」与「本地导入」两组
+
+- 订阅页内容按来源分为两个可收起的分组：**在线订阅**（添加订阅表单 + 按配置格式分组的已添加列表 + 全部 / 点播 / 直播筛选）与 **本地导入**（本机 `.py` / `.js` 脚本的导入按钮与已导入脚本列表）。
+- 顶部概览横幅统计口径同步为「在线订阅 / 本地导入」，分组标题可点击折叠 / 展开，折叠只改变显示、不影响当前订阅与已导入脚本。
+
+</details>
+
+<details>
+<summary><b>v0.2.12</b> · 2026/12/29 · 3 项改进</summary>
 
 <br />
 
@@ -572,7 +590,7 @@ flowchart LR
 
 ## 📋 能力矩阵
 
-<p align="center"><sub>按层拆分的已实现能力与 v0.2.12 实机验证记录。</sub></p>
+<p align="center"><sub>按层拆分的已实现能力与 v0.2.13 实机验证记录。</sub></p>
 
 <details open>
 <summary><b>已实现能力 · 23 项</b></summary>
@@ -608,7 +626,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>✅ 验证状态（v0.2.12）</b></summary>
+<summary><b>✅ 验证状态（v0.2.13）</b></summary>
 
 <br />
 
@@ -643,6 +661,8 @@ flowchart LR
 | 内置内核本地连播（3 个视频，2 次自动跳集） | ✅ 自动跳转至末集并在片尾正常停止 |
 | mpv 内核本地连播（3 个视频，2 次自动跳集） | ✅ 自动跳转至末集并在片尾正常停止 |
 | Python / Node / Java 源宿主全链路 | ✅ 实测通过 |
+| 本地视频播放列表持久化 | ✅ 实机：导入本地视频后离开页面再返回 / 重启应用，播放列表自动恢复；清空后记录同步清除，文件被删除时条目自动跳过 |
+| 订阅页来源分组 | ✅ 实机：订阅页分为「在线订阅」与「本地导入」两个可收起分组，组内内容与统计计数正确 |
 | 订阅页界面改版 | ✅ 实机：概览横幅、添加订阅 / 本地脚本源并排工具卡、格式图例、JSON 配置 / MD5 配置分组标题、卡片格式色条与元信息胶囊、操作按钮网格、筛选胶囊与直播空态均正常显示 |
 | 订阅配置格式分组 | ✅ 实机：订阅页按 JSON 配置 / MD5 配置 / M3U 配置 / TXT 配置 / HTML 配置 / 其他配置分组，猫爪 `.js.md5` 订阅正确标为「MD5 配置」并与 JSON 配置分开 |
 | 直播配置格式区分 | ✅ 实机：订阅记录保存直播实际格式（m3u / txt / html），旧配置启动时自动从快照回填；M3U / TXT / HTML 直播显示独立徽标 |

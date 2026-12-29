@@ -228,3 +228,96 @@ mod tests {
         assert!(!mkv.native_playable);
     }
 }
+
+// ───────────────────────── 播放列表持久化 ─────────────────────────
+//
+// 原来「本地视频」的列表只存在前端组件 state 里：进入播放页或返回其他页面时
+// 组件卸载，列表随之清空；下次进来又要重新选文件。这里把用户导入过的路径
+// 持久化到 data/config/local_playlist.json（只存路径，不复制文件），
+// 每次进入页面时重新解析成 LocalMedia（文件大小、是否可内置播放等以磁盘为准）。
+
+/// 播放列表文件路径（位于 config 目录下，与订阅配置同级）。
+pub fn playlist_path(config_root: &Path) -> PathBuf {
+    config_root.join("local_playlist.json")
+}
+
+/// 读取保存的本地视频路径列表（去重、去空白；文件缺失或损坏时按空处理）。
+pub fn load_playlist(path: &Path) -> Vec<String> {
+    let Ok(s) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let s = s.trim_start_matches('\u{feff}');
+    match serde_json::from_str::<Vec<String>>(s) {
+        Ok(v) => {
+            let mut out: Vec<String> = Vec::new();
+            for x in v {
+                let x = x.trim().to_string();
+                if !x.is_empty() && !out.contains(&x) {
+                    out.push(x);
+                }
+            }
+            out
+        }
+        Err(e) => {
+            eprintln!("[local] local_playlist.json 解析失败：{e}");
+            Vec::new()
+        }
+    }
+}
+
+/// 原子写入播放列表（先写临时文件再 rename）。
+pub fn save_playlist(path: &Path, paths: &[String]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let body = serde_json::to_vec_pretty(paths).unwrap_or_else(|_| b"[]".to_vec());
+    std::fs::write(&tmp, body)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// 把保存的路径解析成可播放条目：仍存在且扩展名合法的文件保留，已删除的跳过。
+pub fn resolve_saved(paths: &[String]) -> Vec<LocalMedia> {
+    let existing: Vec<String> = paths
+        .iter()
+        .filter(|p| Path::new(p.as_str()).is_file())
+        .cloned()
+        .collect();
+    build_media_list(existing)
+}
+
+#[cfg(test)]
+mod playlist_tests {
+    use super::*;
+
+    #[test]
+    fn 播放列表读写去重并跳过已删除文件() {
+        let dir = std::env::temp_dir().join(format!("muguang-localpl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.mp4");
+        let b = dir.join("b.mkv");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"y").unwrap();
+        let pl = playlist_path(&dir);
+        assert!(load_playlist(&pl).is_empty(), "首次没有播放列表文件");
+        let paths = vec![
+            a.to_string_lossy().to_string(),
+            b.to_string_lossy().to_string(),
+            a.to_string_lossy().to_string(), // 重复应被去掉
+            "  ".to_string(),
+        ];
+        save_playlist(&pl, &paths).unwrap();
+        let loaded = load_playlist(&pl);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0], a.to_string_lossy());
+        let resolved = resolve_saved(&loaded);
+        assert_eq!(resolved.len(), 2);
+        // 删除一个文件后，解析结果跳过它
+        std::fs::remove_file(&b).unwrap();
+        let resolved2 = resolve_saved(&loaded);
+        assert_eq!(resolved2.len(), 1);
+        assert_eq!(resolved2[0].name, "a.mp4");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

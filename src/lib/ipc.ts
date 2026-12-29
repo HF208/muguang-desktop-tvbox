@@ -689,6 +689,20 @@ export const localMediaScan = (dir: string) =>
 export const localMediaImport = (paths: string[]) =>
   call<LocalMedia[]>('local_media_import', { paths })
 
+/** 读取已保存的本地视频播放列表（文件已删除的条目自动跳过） */
+export const localPlaylistList = () => call<LocalMedia[]>('local_playlist_list')
+
+/** 追加导入的本地视频路径并持久化保存，返回更新后的完整列表 */
+export const localPlaylistAdd = (paths: string[]) =>
+  call<LocalMedia[]>('local_playlist_add', { paths })
+
+/** 从保存的播放列表中移除一个文件（不删磁盘文件） */
+export const localPlaylistRemove = (path: string) =>
+  call<LocalMedia[]>('local_playlist_remove', { path })
+
+/** 清空保存的本地视频播放列表（不删磁盘文件） */
+export const localPlaylistClear = () => call<void>('local_playlist_clear')
+
 /**
  * 本地路径 → 播放器可用的 file:// URL（百分号编码）。
  *

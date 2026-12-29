@@ -204,24 +204,159 @@
 /* ═══════════════════════════════════════════════
  * 2. 工具卡：添加订阅 + 本地脚本源
  * ═══════════════════════════════════════════════ */
-.subs__tools {
-  display: grid;
-  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
-  gap: var(--sp-4);
-  margin-bottom: var(--sp-5);
-  align-items: stretch;
+/* 两大分组：在线订阅 / 本地导入 */
+.subs__groups {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  margin-bottom: var(--sp-4);
 }
 
+.subs__group {
+  --g: var(--accent);
+  border-radius: 18px;
+  border: 1px solid var(--line-soft);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--card-raise) 30%, var(--panel)) 0%,
+    var(--panel) 100%
+  );
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: border-color var(--dur) var(--ease);
+}
+
+.subs__group--online {
+  --g: var(--accent);
+}
+
+.subs__group--local {
+  --g: var(--ok);
+}
+
+.subs__group:hover {
+  border-color: color-mix(in srgb, var(--g) 30%, var(--line));
+}
+
+.subs__group-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.82rem 1.1rem;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--g) 15%, transparent) 0%,
+    transparent 72%
+  );
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+
+.subs__group-head:hover {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--g) 22%, transparent) 0%,
+    transparent 78%
+  );
+}
+
+.subs__group-head[aria-expanded='false'] {
+  border-bottom-color: transparent;
+}
+
+.subs__group-dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--g);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--g) 22%, transparent);
+}
+
+.subs__group-title {
+  flex: none;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+.subs__group-count {
+  flex: none;
+  min-width: 1.5rem;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--g) 66%, var(--text));
+  background: color-mix(in srgb, var(--g) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--g) 28%, transparent);
+}
+
+.subs__group-hint {
+  flex: 1;
+  min-width: 0;
+  margin-right: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--text-3);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subs__group-caret {
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  transform: rotate(-90deg);
+  transition: transform var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+.subs__group-caret.is-open {
+  transform: rotate(0deg);
+  color: color-mix(in srgb, var(--g) 66%, var(--text));
+  background: color-mix(in srgb, var(--g) 14%, transparent);
+}
+
+.subs__group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem 1.1rem 1.1rem;
+}
+
+/* 组内的「添加订阅」「本地脚本源」不再各自套一层卡片，只做内容排版 */
 .subs__add,
 .subs__local-src {
   margin: 0;
-  padding: 1.05rem 1.15rem;
-  border-radius: 16px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--card-raise) 48%, var(--panel)) 0%, var(--panel) 100%);
-  border: 1px solid var(--line-soft);
-  box-shadow: var(--shadow-card);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
+}
+
+.subs__add {
+  padding-bottom: 1rem;
+  border-bottom: 1px dashed var(--line);
 }
 
 .subs__card-head {
@@ -1064,9 +1199,6 @@
  * 6. 响应式
  * ═══════════════════════════════════════════════ */
 @media (max-width: 1320px) {
-  .subs__tools {
-    grid-template-columns: 1fr;
-  }
   .subs__item-actions {
     width: 17.6rem;
     grid-template-columns: repeat(3, minmax(0, 1fr));

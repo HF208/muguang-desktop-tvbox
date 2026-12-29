@@ -8,11 +8,18 @@
 //
 // 列表里会标出每个文件「推荐用哪个内核」，播放时自动选择。
 // 用户在设置里强制指定内核时以设置为准。
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Focusable } from '../components/Focusable'
 import { TopBar } from '../components/TopBar'
 import type { PushToast } from '../components/Toast'
-import { pickLocalDir, pickLocalFiles, type LocalMedia } from '../lib/ipc'
+import {
+  localPlaylistAdd,
+  localPlaylistClear,
+  localPlaylistList,
+  pickLocalDir,
+  pickLocalFiles,
+  type LocalMedia,
+} from '../lib/ipc'
 import { errText } from '../lib/types'
 import './Vod.css'
 
@@ -48,6 +55,22 @@ export function LocalPage({ onBack, toast, onPlay }: LocalProps) {
   const [busy, setBusy] = useState(false)
   const [scrolled, setScrolled] = useState(false)
 
+  // 进入页面先恢复上次保存的本地视频列表：播放页返回或重启应用后不再丢失
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const saved = await localPlaylistList()
+        if (alive) setItems(saved)
+      } catch {
+        /* 读取失败按空列表处理，不阻塞页面 */
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [])
+
   const run = async (
     fn: () => Promise<LocalMedia[]>,
     emptyHint: string,
@@ -59,17 +82,24 @@ export function LocalPage({ onBack, toast, onPlay }: LocalProps) {
         toast(emptyHint, 'info')
         return
       }
-      // 追加而不是替换：用户常分几次导入
-      setItems((prev) => {
-        const seen = new Set(prev.map((x) => x.path))
-        const add = list.filter((x) => !seen.has(x.path))
-        return [...prev, ...add]
-      })
+      // 追加而不是替换：用户常分几次导入；同时落盘保存，返回 / 重启后自动恢复
+      const merged = await localPlaylistAdd(list.map((x) => x.path))
+      setItems(merged)
       toast(`已导入 ${list.length} 个文件`, 'ok')
     } catch (e) {
       toast(errText(e), 'error')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const onClear = async () => {
+    try {
+      await localPlaylistClear()
+      setItems([])
+      toast('已清空本地视频列表', 'info')
+    } catch (e) {
+      toast(errText(e), 'error')
     }
   }
 
@@ -84,7 +114,7 @@ export function LocalPage({ onBack, toast, onPlay }: LocalProps) {
         <div className="vod__source-bar">
           <span className="vod__source-label">本地</span>
           <span className="vod__source-name u-ellipsis">
-            {items.length > 0 ? `${items.length} 个文件` : '还没有导入'}
+            {items.length > 0 ? `${items.length} 个文件 · 已保存` : '还没有导入'}
           </span>
           <Focusable
             id="local-pick-files"
@@ -113,7 +143,7 @@ export function LocalPage({ onBack, toast, onPlay }: LocalProps) {
               id="local-clear"
               group="local"
               className="vod__source-btn"
-              onActivate={() => setItems([])}
+              onActivate={() => void onClear()}
               ariaLabel="清空列表"
             >
               清空列表

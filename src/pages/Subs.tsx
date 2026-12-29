@@ -86,6 +86,9 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
    * 混在一起看，既找不到想找的那个，也读不懂每行右侧那些数字是什么意思。
    */
   const [kindFilter, setKindFilter] = useState<'all' | 'vod' | 'live'>('all')
+  /** 订阅页两大分组（在线订阅 / 本地导入）的展开状态，默认都展开 */
+  const [onlineOpen, setOnlineOpen] = useState(true)
+  const [localOpen, setLocalOpen] = useState(true)
   /**
    * 直播源探测状态。
    *
@@ -475,12 +478,12 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
             </span>
             <h1 className="subs__hero-title">订阅与本地脚本源</h1>
             <p className="subs__hero-sub">
-              在线订阅按配置格式自动分组，点击卡片即可切换为当前点播源；本地 .py / .js 脚本作为独立站点导入，切换订阅不会丢失。
+              「在线订阅」按配置格式自动分组（JSON / MD5 / M3U / TXT / HTML），点击卡片即可切换为当前点播源；「本地导入」的 .py / .js 脚本作为独立站点，切换订阅不会丢失。
             </p>
             <div className="subs__hero-stats">
               <span className="subs__stat">
                 <b>{counts.all}</b>
-                <i>个订阅</i>
+                <i>在线订阅</i>
               </span>
               <span className="subs__stat">
                 <b>{counts.vod}</b>
@@ -492,7 +495,7 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
               </span>
               <span className="subs__stat">
                 <b>{localSources.length}</b>
-                <i>本地脚本</i>
+                <i>本地导入</i>
               </span>
             </div>
           </div>
@@ -525,8 +528,32 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
           </div>
         </section>
 
-        {/* ── 添加订阅 + 本地脚本源 ── */}
-        <div className="subs__tools">
+        <div className="subs__groups">
+          {/* ── 分组一：在线订阅（添加订阅 + 已添加列表，按配置格式分组） ── */}
+          <section className="subs__group subs__group--online" aria-label="在线订阅">
+            <button
+              type="button"
+              className="subs__group-head"
+              onClick={() => setOnlineOpen((v) => !v)}
+              aria-expanded={onlineOpen}
+              aria-controls="subs-online-body"
+              title={onlineOpen ? '收起在线订阅' : '展开在线订阅'}
+            >
+              <span className="subs__group-dot subs__group-dot--online" aria-hidden="true" />
+              <span className="subs__group-title">在线订阅</span>
+              <span className="subs__group-count">{counts.all}</span>
+              <span className="subs__group-hint u-dim">
+                添加订阅 · 按配置格式分组 · 点击卡片切换为当前点播源
+              </span>
+              <span
+                className={`subs__group-caret ${onlineOpen ? 'is-open' : ''}`}
+                aria-hidden="true"
+              >
+                ▾
+              </span>
+            </button>
+            {onlineOpen ? (
+              <div className="subs__group-body" id="subs-online-body">
           <section className="subs__add">
             <div className="subs__card-head">
               <span className="subs__card-icon subs__card-icon--add" aria-hidden="true">
@@ -587,91 +614,6 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
               <span className="subs__fmt-pill subs__fmt-pill--html">HTML 直播</span>
             </div>
           </section>
-
-          {/* ── 本地 py / js 脚本源 ──
-              用户在磁盘上的 TVBox 爬虫脚本（.py / .js），可以一次选一堆文件，
-              也可以直接选一个文件夹（递归扫描里面的 .py / .js）。
-              每个脚本会变成点播页里的一个独立站点，与订阅无关、切换订阅也保留。 */}
-          <section className="subs__local-src">
-            <div className="subs__card-head">
-              <span className="subs__card-icon subs__card-icon--local" aria-hidden="true">
-                <IconFolder size={18} />
-              </span>
-              <div className="subs__card-titles">
-                <h2 className="subs__section-title">
-                  本地脚本源
-                  {localSources.length > 0 ? (
-                    <span className="subs__count-pill">{localSources.length}</span>
-                  ) : null}
-                </h2>
-                <p className="subs__card-desc">
-                  导入本机 TVBox 爬虫脚本（Python / JavaScript）。导入后会出现在「点播 → 切换站点」的站点列表里，像订阅站点一样浏览、搜索与播放；切换订阅不会丢掉。
-                </p>
-              </div>
-            </div>
-            <div className="subs__local-actions">
-              <Focusable
-                id="subs-local-dir"
-                group="local-src"
-                className="btn btn--ghost subs__mini"
-                disabled={localBusy}
-                onActivate={() => void onPickLocalDir()}
-                ariaLabel="导入脚本文件夹"
-              >
-                <IconFolder size={16} />
-                {localBusy ? '导入中…' : '选择文件夹导入'}
-              </Focusable>
-              <Focusable
-                id="subs-local-files"
-                group="local-src"
-                className="btn btn--ghost subs__mini"
-                disabled={localBusy}
-                onActivate={() => void onPickLocalFiles()}
-                ariaLabel="导入单个或多个脚本文件"
-              >
-                <IconFolder size={16} />
-                {localBusy ? '导入中…' : '选择脚本文件（可多选）'}
-              </Focusable>
-              <span className="subs__hint u-dim">支持 .py / .js / .mjs</span>
-            </div>
-            {localSources.length > 0 ? (
-              <div className="subs__local-list">
-                {localSources.map((s) => (
-                  <div key={s.key} className="subs__local-item">
-                    <span className={`subs__local-kind subs__local-kind--${s.kind}`}>
-                      {s.kind === 'py' ? 'PY' : 'JS'}
-                    </span>
-                    <div className="subs__local-info">
-                      <span className="subs__local-name u-ellipsis" title={s.name}>
-                        {s.name}
-                      </span>
-                      <span className="subs__local-path u-dim u-ellipsis" title={s.path}>
-                        {s.path}
-                      </span>
-                    </div>
-                    <Focusable
-                      id={`subs-local-remove-${s.key}`}
-                      group="local-src"
-                      className="subs__act subs__act--danger btn btn--sm"
-                      onActivate={() => void onRemoveLocal(s.key, s.name)}
-                      ariaLabel={`移除 ${s.name}`}
-                    >
-                      <IconTrash size={14} />
-                      移除
-                    </Focusable>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="subs__local-empty">
-                <span className="subs__local-empty-dot" aria-hidden="true" />
-                还没有导入本地脚本源
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* ── 已添加订阅（按配置格式分组） ── */}
         <section className="subs__list-wrap">
           <div className="subs__list-head">
             <h2 className="subs__section-title">
@@ -1001,6 +943,117 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
             </div>
           )}
         </section>
+              </div>
+            ) : null}
+          </section>
+
+          {/* ── 分组二：本地导入（本机 .py / .js 脚本源） ── */}
+          <section className="subs__group subs__group--local" aria-label="本地导入">
+            <button
+              type="button"
+              className="subs__group-head"
+              onClick={() => setLocalOpen((v) => !v)}
+              aria-expanded={localOpen}
+              aria-controls="subs-local-body"
+              title={localOpen ? '收起本地导入' : '展开本地导入'}
+            >
+              <span className="subs__group-dot subs__group-dot--local" aria-hidden="true" />
+              <span className="subs__group-title">本地导入</span>
+              <span className="subs__group-count">{localSources.length}</span>
+              <span className="subs__group-hint u-dim">
+                本机 .py / .js 脚本源 · 导入后作为独立站点 · 切换订阅不丢失
+              </span>
+              <span
+                className={`subs__group-caret ${localOpen ? 'is-open' : ''}`}
+                aria-hidden="true"
+              >
+                ▾
+              </span>
+            </button>
+            {localOpen ? (
+              <div className="subs__group-body" id="subs-local-body">
+          <section className="subs__local-src">
+            <div className="subs__card-head">
+              <span className="subs__card-icon subs__card-icon--local" aria-hidden="true">
+                <IconFolder size={18} />
+              </span>
+              <div className="subs__card-titles">
+                <h2 className="subs__section-title">
+                  本地脚本源
+                  {localSources.length > 0 ? (
+                    <span className="subs__count-pill">{localSources.length}</span>
+                  ) : null}
+                </h2>
+                <p className="subs__card-desc">
+                  导入本机 TVBox 爬虫脚本（Python / JavaScript）。导入后会出现在「点播 → 切换站点」的站点列表里，像订阅站点一样浏览、搜索与播放；切换订阅不会丢掉。
+                </p>
+              </div>
+            </div>
+            <div className="subs__local-actions">
+              <Focusable
+                id="subs-local-dir"
+                group="local-src"
+                className="btn btn--ghost subs__mini"
+                disabled={localBusy}
+                onActivate={() => void onPickLocalDir()}
+                ariaLabel="导入脚本文件夹"
+              >
+                <IconFolder size={16} />
+                {localBusy ? '导入中…' : '选择文件夹导入'}
+              </Focusable>
+              <Focusable
+                id="subs-local-files"
+                group="local-src"
+                className="btn btn--ghost subs__mini"
+                disabled={localBusy}
+                onActivate={() => void onPickLocalFiles()}
+                ariaLabel="导入单个或多个脚本文件"
+              >
+                <IconFolder size={16} />
+                {localBusy ? '导入中…' : '选择脚本文件（可多选）'}
+              </Focusable>
+              <span className="subs__hint u-dim">支持 .py / .js / .mjs</span>
+            </div>
+            {localSources.length > 0 ? (
+              <div className="subs__local-list">
+                {localSources.map((s) => (
+                  <div key={s.key} className="subs__local-item">
+                    <span className={`subs__local-kind subs__local-kind--${s.kind}`}>
+                      {s.kind === 'py' ? 'PY' : 'JS'}
+                    </span>
+                    <div className="subs__local-info">
+                      <span className="subs__local-name u-ellipsis" title={s.name}>
+                        {s.name}
+                      </span>
+                      <span className="subs__local-path u-dim u-ellipsis" title={s.path}>
+                        {s.path}
+                      </span>
+                    </div>
+                    <Focusable
+                      id={`subs-local-remove-${s.key}`}
+                      group="local-src"
+                      className="subs__act subs__act--danger btn btn--sm"
+                      onActivate={() => void onRemoveLocal(s.key, s.name)}
+                      ariaLabel={`移除 ${s.name}`}
+                    >
+                      <IconTrash size={14} />
+                      移除
+                    </Focusable>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="subs__local-empty">
+                <span className="subs__local-empty-dot" aria-hidden="true" />
+                还没有导入本地脚本源
+              </div>
+            )}
+          </section>
+              </div>
+            ) : null}
+          </section>
+        </div>
+
         <div className="subs__bottom-pad" />
       </div>
 
