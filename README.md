@@ -29,13 +29,13 @@
 
 <div align="center">
 
-[![下载 v0.2.9](https://img.shields.io/badge/⬇_下载_v0.2.9-muguang--v0.2.9.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.9/muguang-v0.2.9.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
+[![下载 v0.2.10](https://img.shields.io/badge/⬇_下载_v0.2.10-muguang--v0.2.10.7z-4f8cff?style=for-the-badge&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.10/muguang-v0.2.10.7z) [![GitHub Releases](https://img.shields.io/badge/全部版本-GitHub_Releases-7c6cff?style=for-the-badge&logo=github&labelColor=0f172a)](https://github.com/HF208/muguang-desktop-tvbox/releases)
 
 </div>
 
 | 📦 当前版本 | 🗜️ 安装包体积 | 🔐 MD5 校验 |
 |:---:|:---:|:---:|
-| **v0.2.9（最新）** | **207.6 MB** | `A494937E32F01C5E4E014BE5DAEEF4E0` |
+| **v0.2.10（最新）** | **207.6 MB** | `EF583A0F3C45E4DF803FC42D50FCEC0E` |
 
 > [!TIP]
 > **正式发布包是空壳离线版**：不含任何订阅、网盘账号、Cookie、观看历史、偏好设置、缓存或日志记录，首次启动会弹出免责声明；内置豆瓣源，零订阅也能看到首页推荐。
@@ -45,7 +45,7 @@
 
 | ① 下载 | ② 解压 | ③ 启动 |
 |:---:|:---:|:---:|
-| 下载 `muguang-v0.2.9.7z`<br /><sub>Windows 需先安装 [7-Zip](https://www.7-zip.org/)</sub> | 右键 → **7-Zip** → 解压到任意目录 | 双击 **暮光.exe** 即可运行<br /><sub>便携版，无需安装</sub> |
+| 下载 `muguang-v0.2.10.7z`<br /><sub>Windows 需先安装 [7-Zip](https://www.7-zip.org/)</sub> | 右键 → **7-Zip** → 解压到任意目录 | 双击 **暮光.exe** 即可运行<br /><sub>便携版，无需安装</sub> |
 
 > [!IMPORTANT]
 > **解压后请保持目录结构完整**：`runtime/`、`sidecars/`、`dist/` 必须与 `暮光.exe` 同级，否则 JAR / Python / JS 源将无法启动。
@@ -65,7 +65,8 @@
 
 | 版本 | 安装包 | 体积 | MD5 |
 |:---:|:---|:---:|:---:|
-| **v0.2.9（最新）** | [muguang-v0.2.9.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.9/muguang-v0.2.9.7z) | 207.6 MB | `A494937E32F01C5E4E014BE5DAEEF4E0` |
+| **v0.2.10（最新）** | [muguang-v0.2.10.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.10/muguang-v0.2.10.7z) | 207.6 MB | `EF583A0F3C45E4DF803FC42D50FCEC0E` |
+| v0.2.9 | [muguang-v0.2.9.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.9/muguang-v0.2.9.7z) | 207.6 MB | `A494937E32F01C5E4E014BE5DAEEF4E0` |
 | v0.2.8 | [muguang-v0.2.8.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.8/muguang-v0.2.8.7z) | 207.6 MB | `54123802F3CA340E90BE89CFC0B3C7B3` |
 | v0.2.7 | [muguang-v0.2.7.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.7/muguang-v0.2.7.7z) | 207.6 MB | `73EC6BF64F7130E3615E75409E544920` |
 | v0.2.6 | [muguang-v0.2.6.7z](https://github.com/HF208/muguang-desktop-tvbox/releases/download/v0.2.6/muguang-v0.2.6.7z) | 207.6 MB | `937040F7144B5F3D7939A221669EB6D9` |
@@ -205,7 +206,28 @@
 <p align="center"><sub>加粗小标题是这一版最值得关注的改动，下方明细是具体修复与体验变化。</sub></p>
 
 <details open>
-<summary><b>v0.2.9</b> · 2026/12/29 · 最新发布 · 7 项修复与改进</summary>
+<summary><b>v0.2.10</b> · 2026/12/29 · 最新发布 · 3 项修复与改进</summary>
+
+<br />
+
+### 1. 修复播放器拖动进度条后键盘快进 / 快退不同步、原地打转
+
+- 鼠标拖动进度条松手后再按 ← / →，快进快退改为从进度条当前显示位置继续 ±10 秒（按住 Shift 为 ±30 秒），不再以播放器尚未追上的旧回报位置累加，避免滑块先跳回原处再前进。
+- 修复鼠标点击或拖动进度条后焦点留在进度条 `<input type="range">` 上、方向键被浏览器原生 range 按 1 毫秒步进吃掉的「原地打转」问题：进度条聚焦时仍由播放器接管方向键与空格并阻止原生步进，拖动结束后自动移走焦点。内置与 mpv 内核均验证通过。
+
+### 2. 点播「添加订阅」名称输入框支持 Enter 提交
+
+- 焦点在订阅名称输入框时按 Enter 即可触发「添加并刷新」，与订阅地址输入框、添加并刷新按钮行为一致。
+- 订阅地址为空时只提示「请输入订阅地址」，添加进行中不会重复提交。
+
+### 3. 片源海报封面恢复铺满显示
+
+- 点播、搜索、历史、详情等海报封面恢复为 `object-fit: cover` 铺满裁切显示，填满卡片不再留深色底边。
+
+</details>
+
+<details>
+<summary><b>v0.2.9</b> · 2026/12/29 · 7 项修复与改进</summary>
 
 <br />
 
@@ -508,7 +530,7 @@ flowchart LR
 
 ## 📋 能力矩阵
 
-<p align="center"><sub>按层拆分的已实现能力与 v0.2.9 实机验证记录。</sub></p>
+<p align="center"><sub>按层拆分的已实现能力与 v0.2.10 实机验证记录。</sub></p>
 
 <details open>
 <summary><b>已实现能力 · 23 项</b></summary>
@@ -520,7 +542,7 @@ flowchart LR
 | Tauri 2 壳 + 10-foot UI + 四向焦点导航 | ✅ | `src/`、`src/hooks/useSpatialNav.ts` |
 | 四语言源执行器（NDJSON JSON-RPC） | ✅ | `src-tauri/src/runtime/`、`sidecars/` |
 | 进程池：硬超时 / 熔断 / 退避重启 / 并发限流 | ✅ | `src-tauri/src/runtime/pool.rs` |
-| **双播放内核**：默认内置，解码失败 / 有声音无画面自动切 mpv；mpv 拖动进度显示「正在缓冲…」 | ✅ | `src-tauri/src/player/`、`src/components/VideoEngine.tsx`、`src/pages/Player.tsx` |
+| **双播放内核**：默认内置，解码失败 / 有声音无画面自动切 mpv；mpv 拖动进度显示「正在缓冲…」；拖动进度条与键盘左右键累加同步 | ✅ | `src-tauri/src/player/`、`src/components/VideoEngine.tsx`、`src/pages/Player.tsx` |
 | 播放器缺失自愈（按需安装，多源 + 重试） | ✅ | `src-tauri/src/assets.rs` |
 | 播放地址解析（`parse=1`：直链 / JSON / Base64 / JS 四级） | ✅ | `src-tauri/src/player/resolve.rs` |
 | GPU / 硬解能力探测 | ✅ | `src-tauri/src/player/gpu.rs` |
@@ -544,7 +566,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>✅ 验证状态（v0.2.9）</b></summary>
+<summary><b>✅ 验证状态（v0.2.10）</b></summary>
 
 <br />
 
@@ -555,11 +577,12 @@ flowchart LR
 | 点播页顶栏来源标记统一 | ✅ 实机：选中本地导入的 .py / .js 脚本时顶栏显示「本地导入」，切回在线站点显示「在线订阅」；片源条仍显示具体站点 / 脚本名 |
 | 内置播放器「有声音无画面」兜底 | ✅ 实机：正常 H.264 / AAC HLS 流有画面不误切；无视频帧的音频流 / 无法出画的视频轨会在约 4 秒后自动携带进度切换 mpv，并提示原因 |
 | mpv 拖动进度条缓冲提示 | ✅ 实机：mpv 内核拖动进度条与等待精确 seek 落位期间控制坞显示带转圈的「正在缓冲…」，落位后自动消失，不挤动两侧控件 |
-| 键盘快进 / 快退与控制条提示 | ✅ 实机：← → 快进 / 快退、↑ ↓ 音量热键正常；快进时不移动控制条焦点、不弹出功能名称提示 |
+| 键盘快进 / 快退与控制条提示 | ✅ 实机：← → 快进 / 快退、↑ ↓ 音量热键正常；快进时不移动控制条焦点、不弹出功能名称提示；鼠标拖动后及进度条聚焦时方向键仍为 ±10 秒并继续正常播放（内置与 mpv 均验证） |
 | 搜索「重搜」强制刷新 | ✅ 实机：搜索页点「重搜」会传 forceRefresh，后端日志显示「强制重搜：跳过缓存，重新聚合」并重新请求当前作用域站点，旧缓存同步失效 |
 | 搜索历史记录 | ✅ 实机：首页搜索短词后在结果页改搜更长的全名，历史中两条分别保留且最近搜索在前；测试后已清理测试历史 |
 | 自动域名解析与大型订阅源修复 | ✅ 实机：Cargo / TypeScript 检查通过；代表性订阅源经 DoH 自动解析与本机代理解包后首页、封面与搜索恢复 |
-| 海报封面完整显示 | ✅ 实机：点播 / 搜索 / 历史 / 详情封面统一 contain 完整显示，不裁切；自签名图床与本机代理解包封面均成功加载 |
+| 片源海报封面 | ✅ 实机：点播 / 搜索 / 历史 / 详情封面恢复 `object-fit: cover` 铺满裁切显示，填满卡片；自签名图床与本机代理解包封面均成功加载 |
+| 添加订阅 Enter 提交 | ✅ 实机：焦点在订阅名称输入框或订阅地址输入框按 Enter 均触发添加处理（空地址提示「请输入订阅地址」）；Enter 提交已合并为统一入口 |
 | 直播源配置格式标记 | ✅ 实机：直播源管理弹窗与直播页左侧来源列表显示 M3U 配置 / TXT 配置等真实格式徽标，与点播 JSON / MD5 配置区分；临时 M3U / TXT 直播源刷新后格式正确，旧配置按后缀兜底 |
 | 本地导入单击选择文件夹 | ✅ 实机：面板内「选择文件夹」按钮一键调用目录选择框并递归导入其中的 .py / .js 脚本，重复导入跳过已有脚本 |
 | 切换站点右侧列表自动记忆定位 | ✅ 实机：在线站点按订阅记忆并定位当前站点；本地脚本按脚本记忆并定位当前真实分类，手动滚动位置可恢复，「当前 / 上次」标记正确 |
