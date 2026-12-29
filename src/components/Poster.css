@@ -13,11 +13,8 @@
 .poster__img {
   width: 100%;
   height: 100%;
-  /* 完整显示整张封面，不再裁切左右/上下：非 2:3 比例的横图、竖图会留
-     深色底边，但海报主体、字幕与角标都不会丢失。 */
-  object-fit: contain;
-  object-position: center center;
-  background: var(--bg-soft);
+  /* 铺满裁切（回归之前）：封面始终填满卡片，溢出部分由容器裁掉 */
+  object-fit: cover;
   display: block;
 }
 

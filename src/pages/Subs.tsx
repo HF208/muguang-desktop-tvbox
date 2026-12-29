@@ -455,6 +455,13 @@ export function SubsPage({ onBack, onGotoVod, toast }: SubsProps) {
               value={subName}
               placeholder="名称（可选）"
               onChange={(e) => setSubName(e.target.value)}
+              onKeyDown={(e) => {
+                // 与地址输入框一致：焦点在名称框按 Enter 也直接添加并刷新
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void onAdd()
+                }
+              }}
               aria-label="订阅名称"
             />
             <input

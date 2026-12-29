@@ -532,6 +532,10 @@ export function PlayerPage({ onExit, toast, ctx, onFullscreenChange }: PlayerPro
   const [pendingSeek, setPendingSeek] = useState<number | null>(null)
   /** pendingSeek 的起点记录：{ target, at }，用于固定起算的兜底超时（不要每帧重置） */
   const pendingSeekMetaRef = useRef<{ target: number; at: number } | null>(null)
+  /** 当前 UI 顶住的显示位置（渲染时同步），供键盘累加基准读取：
+   *  拖动/键盘 seek 未落地前，进度条显示的是 pendingSeek 而不是 pos，
+   *  键盘左右键必须从「显示位置」继续加减，否则拖完按方向键会跳回旧位置。 */
+  const pendingSeekRef = useRef<number | null>(null)
   /**
    * 设置页切换内核时热更新。
    *
@@ -3700,9 +3704,17 @@ const FAST_FAILED_THRESHOLD = 3
       pokeRef.current()
       // 面板里的搜索框 / 下拉框 / 设置输入框：让控件自己处理键盘（尤其是
       // 频道搜索要能输入字母和空格），不要被播放器快捷键（A/空格/方向键）拦截。
+      //
+      // 例外：进度条本身也是 <input type="range">。鼠标点/拖进度条后焦点会落在
+      // 它上面；若把它当普通输入框放行，左右键会被原生 range 按 step=1ms 吃掉，
+      // 进度条每次只挪 1 毫秒 —— 表现就是「键盘快进退不起作用、原地打转」。
+      // 进度条是播放器自己的控件，方向键/空格必须仍由播放器处理并 preventDefault。
       const tgt = ev.target as HTMLElement | null
+      const isSeekRange =
+        !!tgt && tgt.tagName === 'INPUT' && tgt.classList.contains('player__range')
       if (
         tgt &&
+        !isSeekRange &&
         (tgt.tagName === 'INPUT' ||
           tgt.tagName === 'TEXTAREA' ||
           tgt.tagName === 'SELECT' ||
@@ -3758,9 +3770,22 @@ const FAST_FAILED_THRESHOLD = 3
           // - 内置（HLS）：中途**不发 seek** —— 每次 seek 都会触发重新缓冲，
           //   连发就是「又卡又不动」的元凶；只在松键时一次定稿。
           const now = performance.now()
+          // ## 累加基准：以「UI 当前显示位置」为准，而不是播放器回报的 pos。
+          //
+          // 拖动进度条松手 / 按过方向键后，精确 seek 尚未落地（mpv 1~3s），
+          // 进度条显示的是 pendingSeek（顶住目标），而 posRef 仍是旧位置。
+          // 若以 posRef 为基准，拖完 100s 立刻按 → 会从旧位置（如 50s）累加，
+          // 进度条「跳回原处再往前」，与鼠标拖动不同步。
+          // 显示位置优先级：拖动中 → pendingSeek（顶住）→ pos（正常播放）。
+          const shown =
+            draggingRef.current !== null
+              ? draggingRef.current
+              : pendingSeekRef.current !== null
+                ? pendingSeekRef.current
+                : posRef.current
           const base = (seekKeyTargetRef.current !== null && now - seekKeyTsRef.current < 1200)
             ? seekKeyTargetRef.current
-            : posRef.current
+            : shown
           const target = Math.max(0, Math.min(durRef.current, base + dir * step * 1000))
           seekKeyTargetRef.current = target
           seekKeyTsRef.current = now
@@ -3951,6 +3976,7 @@ const FAST_FAILED_THRESHOLD = 3
   volMaxRef.current = volMax
   posRef.current = pos
   durRef.current = dur
+  pendingSeekRef.current = pendingSeek
   // 引擎无关的「已打开」标志：内置看句柄、mpv 看 state
   openRef.current = engine === 'builtin' ? !!veRef.current : !!state?.open
   isLiveRef.current = isLive
@@ -4882,13 +4908,14 @@ const FAST_FAILED_THRESHOLD = 3
                       : Math.min(pos, Math.max(1, durForUi))
                 }
                 onPointerDown={(e) => {
+                  const el = e.currentTarget as HTMLInputElement
                   // 指针捕获：拖出控件外（快速甩到屏幕边缘）也能持续收到事件
                   try {
-                    ;(e.currentTarget as HTMLInputElement).setPointerCapture(e.pointerId)
+                    el.setPointerCapture(e.pointerId)
                   } catch {
                     /* 某些环境不支持 pointer capture，忽略 */
                   }
-                  const v = Number((e.currentTarget as HTMLInputElement).value)
+                  const v = Number(el.value)
                   draggingRef.current = v
                   setDragging(v)
                   seekPendingRef.current = v
@@ -4915,6 +4942,14 @@ const FAST_FAILED_THRESHOLD = 3
                       seekPendingRef.current = null
                     }
                     setDragging(null)
+                    // 拖动/点击结束后把焦点从进度条移走：原生 range 保焦时方向键会被
+                    // 按 step=1ms 微调「原地打转」。onKey 已兜底放行播放器快捷键，
+                    // 这里同时去掉焦点环，焦点回到播放器默认控制。
+                    try {
+                      el.blur()
+                    } catch {
+                      /* 忽略 */
+                    }
                     window.removeEventListener('pointerup', finish, true)
                     window.removeEventListener('pointercancel', finish, true)
                     window.removeEventListener('lostpointercapture', finish, true)
